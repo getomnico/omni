@@ -1,7 +1,7 @@
 use crate::{db::error::DatabaseError, models::Source, traits::Repository};
 use async_trait::async_trait;
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 pub struct SourceRepository {
@@ -86,6 +86,24 @@ impl SourceRepository {
         Ok(sources)
     }
 
+    /// The personal sources of deactivated users. They stay active, so that they sync again once
+    /// the user is back.
+    pub async fn find_ids_of_deactivated_users(&self) -> Result<HashSet<String>, DatabaseError> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT s.id
+            FROM sources s
+            JOIN users u ON u.id = s.created_by
+            WHERE s.scope = 'user' AND NOT s.is_deleted AND NOT u.is_active
+            "#,
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Sources that may not sync: disabled, deleted, or personal ones of a deactivated user.
     pub async fn find_inactive(&self) -> Result<Vec<Source>, DatabaseError> {
         let sources = sqlx::query_as::<_, Source>(
             r#"
@@ -94,6 +112,8 @@ impl SourceRepository {
                    connector_state, checkpoint, sync_interval_seconds, created_at, updated_at, created_by
             FROM sources
             WHERE is_active = false OR is_deleted = true
+               OR (scope = 'user'
+                   AND created_by IN (SELECT id FROM users WHERE NOT is_active))
             ORDER BY created_at DESC
             "#,
         )

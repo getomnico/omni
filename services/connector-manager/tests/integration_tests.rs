@@ -19,7 +19,7 @@ use shared::models::{
     ServiceCredential, SyncStatus, SyncType,
 };
 use shared::queue::EventQueue;
-use shared::test_utils::{TEST_AI_SECRET, TEST_WEB_SECRET};
+use shared::test_utils::{TEST_AI_SECRET, TEST_USER_ID, TEST_WEB_SECRET};
 use std::collections::HashMap;
 use time::OffsetDateTime;
 
@@ -3229,5 +3229,176 @@ async fn test_web_app_can_only_run_read_actions() {
             fixture.mock_connector.get_action_requests().len(),
             usize::from(expected == StatusCode::OK)
         );
+    }
+}
+
+#[tokio::test]
+async fn personal_sources_of_a_deactivated_user_pause_until_the_user_is_back() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    let user_id = shared::utils::generate_ulid();
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash) VALUES ($1, 'ada@example.com', 'hash')",
+    )
+    .bind(&user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let source_type: String = sqlx::query_scalar("SELECT source_type FROM sources WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let personal = seed_source(pool, &source_type, true).await;
+    let organization = seed_source(pool, &source_type, true).await;
+    for (source_id, scope) in [(&personal, "user"), (&organization, "org")] {
+        sqlx::query(
+            "UPDATE sources SET scope = $2, created_by = $3, sync_interval_seconds = 60 WHERE id = $1",
+        )
+        .bind(source_id)
+        .bind(scope)
+        .bind(&user_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let set_active = |active: bool| {
+        sqlx::query("UPDATE users SET is_active = $2 WHERE id = $1")
+            .bind(&user_id)
+            .bind(active)
+            .execute(pool)
+    };
+    let statuses = |source_id: String| async move {
+        sqlx::query_scalar::<_, String>(
+            "SELECT status FROM sync_runs WHERE source_id = $1 ORDER BY created_at",
+        )
+        .bind(source_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    };
+    let scheduler = Scheduler::new(
+        pool.clone(),
+        fixture.state.redis_client.clone(),
+        fixture.state.config.clone(),
+        fixture.state.sync_manager.clone(),
+    );
+
+    // Only two syncs can run at once.
+    sqlx::query("UPDATE sources SET is_active = false WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // A running sync stops. That of the organization's source doesn't.
+    create_running_sync(pool, &personal).await;
+    create_running_sync(pool, &organization).await;
+    set_active(false).await.unwrap();
+    scheduler.tick().await;
+    assert_eq!(statuses(personal.clone()).await, vec!["cancelled"]);
+    assert_eq!(statuses(organization.clone()).await, vec!["running"]);
+
+    // No path starts a new one, also when it is due.
+    sqlx::query("DELETE FROM sync_runs WHERE source_id = $1")
+        .bind(&personal)
+        .execute(pool)
+        .await
+        .unwrap();
+    scheduler.tick().await;
+    for request in [
+        server.post("/sync").json(&json!({"source_id": personal})),
+        server.post(&format!("/sync/{personal}")),
+        server
+            .post("/sdk/sync/create")
+            .json(&json!({"source_id": personal, "sync_type": "full"})),
+    ] {
+        let response = request.await;
+        response.assert_status(StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = response.json();
+        assert!(body["error"].as_str().unwrap().contains("deactivated"));
+    }
+    assert!(statuses(personal.clone()).await.is_empty());
+    let still_active: bool = sqlx::query_scalar("SELECT is_active FROM sources WHERE id = $1")
+        .bind(&personal)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(still_active);
+
+    set_active(true).await.unwrap();
+    scheduler.tick().await;
+    assert_eq!(statuses(personal).await, vec!["running"]);
+}
+
+#[tokio::test]
+async fn tools_are_refused_for_a_deactivated_user() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let server = test_server_no_expect(&fixture);
+    let pool = fixture.state.db_pool.pool();
+    let user_id = TEST_USER_ID;
+    let source_type: String = sqlx::query_scalar("SELECT source_type FROM sources WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let mcp_source = seed_source(pool, &source_type, true).await;
+    sqlx::query("UPDATE sources SET integration_type = 'remote_mcp' WHERE id = $1")
+        .bind(&mcp_source)
+        .execute(pool)
+        .await
+        .unwrap();
+    let requests = [
+        (
+            "/action",
+            json!({"source_id": TEST_SOURCE_ID, "user_id": user_id, "action": "a", "params": {}}),
+        ),
+        (
+            "/action",
+            json!({"source_id": mcp_source, "user_id": user_id, "action": "a", "params": {}}),
+        ),
+        (
+            "/action",
+            json!({
+                "source_type": source_type, "user_id": user_id, "action": "a", "params": {},
+                "transient_credentials": {
+                    "provider": "google", "auth_type": "api_key", "principal_email": null,
+                    "credentials": {}, "config": {}
+                }
+            }),
+        ),
+        (
+            "/resource",
+            json!({"source_id": TEST_SOURCE_ID, "user_id": user_id, "uri": "a"}),
+        ),
+        (
+            "/prompt",
+            json!({"source_id": TEST_SOURCE_ID, "user_id": user_id, "name": "a"}),
+        ),
+        ("/skill", json!({"user_id": user_id, "skill_id": "a"})),
+    ];
+
+    for active in [true, false] {
+        sqlx::query("UPDATE users SET is_active = $2 WHERE id = $1")
+            .bind(user_id)
+            .bind(active)
+            .execute(pool)
+            .await
+            .unwrap();
+        for (path, body) in &requests {
+            let response = server.post(path).json(body).await;
+            assert_ne!(
+                response.status_code(),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{path}"
+            );
+            assert_eq!(
+                response.status_code() == StatusCode::FORBIDDEN,
+                !active,
+                "{path} {body}: {}",
+                response.text()
+            );
+        }
     }
 }

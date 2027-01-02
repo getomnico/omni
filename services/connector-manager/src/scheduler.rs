@@ -191,9 +191,16 @@ impl Scheduler {
             .find_active_sources()
             .await
             .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
+        let paused = source_repo
+            .find_ids_of_deactivated_users()
+            .await
+            .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
         let now = OffsetDateTime::now_utc();
 
         for source in active_sources {
+            if paused.contains(&source.id) {
+                continue;
+            }
             if !is_syncable_source(&source) {
                 debug!(
                     source_id = %source.id,
@@ -350,6 +357,10 @@ impl Scheduler {
             .find_active_sources()
             .await
             .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
+        let paused = source_repo
+            .find_ids_of_deactivated_users()
+            .await
+            .map_err(|e| SchedulerError::DatabaseError(e.to_string()))?;
         let delivery_modes = ConnectorRegistryRepository::new(self.pool.clone())
             .delivery_modes()
             .await
@@ -357,6 +368,7 @@ impl Scheduler {
         let sources: Vec<Source> = sources
             .into_iter()
             .filter(is_syncable_source)
+            .filter(|source| !paused.contains(&source.id))
             .filter(|source| delivery_modes.get(&source.source_type) == Some(&DeliveryMode::Pull))
             .collect();
         let source_ids: Vec<String> = sources.iter().map(|source| source.id.clone()).collect();
