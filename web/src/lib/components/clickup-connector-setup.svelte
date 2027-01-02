@@ -62,13 +62,25 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'validate_credentials', params: {} }),
             })
-            // A check that couldn't run keeps the source. The first sync reports the problem.
-            if (validateResponse.ok) {
-                const validation = await validateResponse.json()
-                if (validation.result.authenticated === false) {
-                    await fetch(`/api/sources/${source.id}`, { method: 'DELETE' })
-                    throw new Error("ClickUp didn't accept this API token.")
+            // A check that can't run keeps the source, which is already saved. The first sync
+            // reports the problem.
+            let rejected = false
+            try {
+                const validateResponse = await fetch(`/api/sources/${source.id}/action`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'validate_credentials', params: {} }),
+                })
+                if (validateResponse.ok) {
+                    const validation = await validateResponse.json()
+                    rejected = validation.result.authenticated === false
                 }
+            } catch (error) {
+                console.warn('Could not check the ClickUp token:', error)
+            }
+            if (rejected) {
+                await fetch(`/api/sources/${source.id}`, { method: 'DELETE' })
+                throw new Error("ClickUp didn't accept this API token.")
             }
 
             toast.success('ClickUp added')
