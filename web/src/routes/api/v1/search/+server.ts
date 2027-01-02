@@ -93,6 +93,7 @@ export const POST: RequestHandler = async ({ request, fetch, locals }) => {
               : undefined,
         // Admin access is set by the server only after API-key scope validation.
         admin_access: locals.apiKeyScope === 'admin',
+        admin_user_id: locals.apiKeyScope === 'admin' ? locals.user.id : undefined,
         user_email: locals.apiKeyScope === 'admin' ? undefined : locals.user.email,
         user_id: locals.apiKeyScope === 'admin' ? undefined : locals.user.id,
         user_configuration: locals.apiKeyScope === 'admin' ? undefined : locals.user.configuration,

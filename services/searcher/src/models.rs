@@ -38,6 +38,8 @@ pub struct SearchRequest {
     pub user_id: Option<String>,
     #[serde(default)]
     pub admin_access: bool,
+    /// With `admin_access`, the admin who gets the results.
+    pub admin_user_id: Option<String>,
     #[serde(default, deserialize_with = "deserialize_user_configuration")]
     pub user_configuration: UserConfiguration,
     pub is_generated_query: Option<bool>,
@@ -81,11 +83,13 @@ impl SearchRequest {
     }
 
     /// Only valid once the request's identity was checked, because a request without a user
-    /// is unrestricted.
+    /// has admin access.
     pub fn document_access(&self) -> DocumentAccess<'_> {
         match &self.user_email {
             Some(email) => DocumentAccess::User(email),
-            None => DocumentAccess::Unrestricted,
+            None => DocumentAccess::Admin {
+                user_id: self.admin_user_id.as_deref(),
+            },
         }
     }
 }

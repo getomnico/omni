@@ -387,6 +387,7 @@ pub struct AttributeValuesQuery {
     pub user_id: Option<String>,
     #[serde(default)]
     pub admin_access: bool,
+    pub admin_user_id: Option<String>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -502,7 +503,9 @@ pub async fn attribute_values(
     };
     let access = match &user_email {
         Some(email) => DocumentAccess::User(email),
-        None => DocumentAccess::Unrestricted,
+        None => DocumentAccess::Admin {
+            user_id: query.admin_user_id.as_deref(),
+        },
     };
     let source_ids = DocumentRepository::new(pool)
         .fetch_active_source_ids(None)

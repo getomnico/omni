@@ -40,6 +40,7 @@ export const GET: RequestHandler = async (event) => {
     const queryData: Record<string, unknown> = {
         query: 'content',
         admin_access: locals.apiKeyScope === 'admin',
+        admin_user_id: locals.apiKeyScope === 'admin' ? locals.user.id : undefined,
         document_id: documentId,
         user_email: locals.apiKeyScope === 'admin' ? undefined : locals.user.email,
         user_id: locals.apiKeyScope === 'admin' ? undefined : locals.user.id,

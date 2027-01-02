@@ -64,7 +64,7 @@ async fn postgres_hides_other_peoples_documents_from_unfiltered_queries() {
         // Left without finish(), as after an error or a cancelled request.
         drop(read);
 
-        let mut everything = DocumentRead::begin(&pool, DocumentAccess::Unrestricted)
+        let mut everything = DocumentRead::begin(&pool, DocumentAccess::Admin { user_id: None })
             .await
             .unwrap();
         assert_eq!(titles(&mut everything).await.len(), people.len());
