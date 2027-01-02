@@ -67,6 +67,7 @@ describe('describeTaskApproval', () => {
 
 it('finds the task a call is about', () => {
     expect(scheduledTaskId(call('run_scheduled_task', { id: 'x' }))).toBe('x')
+    expect(scheduledTaskId(call('pause_scheduled_task', { id: 'x' }))).toBe('x')
     expect(scheduledTaskId(call('create_scheduled_task', {}))).toBeNull()
     expect(scheduledTaskId(call('gmail__delete', { id: 'x' }))).toBeNull()
 })

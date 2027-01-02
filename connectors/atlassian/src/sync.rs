@@ -3,6 +3,9 @@ use chrono::Utc;
 use omni_connector_sdk::{
     ConnectorEvent, SdkClient, ServiceCredential, Source, SyncContext, SyncType,
 };
+use rand::RngCore;
+use rand::rngs::OsRng;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
@@ -16,6 +19,26 @@ use crate::models::{
     ConfluenceSourceConfig, JiraSourceConfig,
 };
 use crate::user_resolver::UserResolver;
+
+/// Who a webhook event came from, judged by the token in its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebhookSender {
+    Atlassian,
+    /// The source's webhook dates from before addresses had a token, so this
+    /// may be Atlassian or anyone else.
+    Unverified,
+    Unknown,
+}
+
+fn new_webhook_token() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hash_webhook_token(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
 
 pub struct SyncManager {
     pub sdk_client: SdkClient,
@@ -501,8 +524,13 @@ impl SyncManager {
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
 
+        let mut replaced_webhook = None;
         if let Some(webhook_id) = state.webhook_id {
             match self.client.get_webhook(creds, webhook_id).await {
+                Ok(true) if state.webhook_token_hash.is_none() => {
+                    info!("Webhook {webhook_id} has no token in its address, replacing it");
+                    replaced_webhook = Some(webhook_id);
+                }
                 Ok(true) => {
                     debug!(
                         "Webhook {} still exists for source {}",
@@ -522,7 +550,8 @@ impl SyncManager {
             }
         }
 
-        let full_url = format!("{}?source_id={}", webhook_url, source_id);
+        let token = new_webhook_token();
+        let full_url = format!("{webhook_url}?source_id={source_id}&token={token}");
         let webhook_id = self.client.register_webhook(creds, &full_url).await?;
         info!("Registered webhook {} for source {}", webhook_id, source_id);
 
@@ -530,10 +559,50 @@ impl SyncManager {
             .filter(|value| value.is_object())
             .unwrap_or_else(|| serde_json::json!({}));
         new_state["webhook_id"] = serde_json::json!(webhook_id);
+        new_state["webhook_token_hash"] = serde_json::json!(hash_webhook_token(&token));
         self.sdk_client
             .save_connector_state(source_id, new_state)
             .await?;
 
+        if let Some(old_id) = replaced_webhook
+            && let Err(e) = self.client.delete_webhook(creds, old_id).await
+        {
+            warn!("Failed to delete the replaced webhook {old_id}: {e}");
+        }
+
+        Ok(())
+    }
+
+    pub async fn identify_webhook_sender(
+        &self,
+        source_id: &str,
+        token: Option<&str>,
+    ) -> Result<WebhookSender> {
+        let state = match self.sdk_client.get_connector_state(source_id).await {
+            Ok(Some(state)) => serde_json::from_value::<AtlassianConnectorState>(state)?,
+            Ok(None) => return Ok(WebhookSender::Unknown),
+            Err(e) if e.is_not_found() => return Ok(WebhookSender::Unknown),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(match (state.webhook_token_hash, token) {
+            (Some(expected), Some(token)) if hash_webhook_token(token) == expected => {
+                WebhookSender::Atlassian
+            }
+            (None, None) if state.webhook_id.is_some() => WebhookSender::Unverified,
+            _ => WebhookSender::Unknown,
+        })
+    }
+
+    /// The event can't be trusted, so its content isn't used. A sync reads the
+    /// changes from Atlassian itself, and then registers a webhook with a token.
+    pub async fn sync_to_replace_webhook(
+        &self,
+        source_id: &str,
+        event: &AtlassianWebhookEvent,
+    ) -> Result<()> {
+        self.sdk_client
+            .notify_webhook(source_id, &event.webhook_event)
+            .await?;
         Ok(())
     }
 

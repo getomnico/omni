@@ -58,6 +58,9 @@ DELETE_MEMORY = "delete_memory"
 _PROJECT_LOOKUP_TOOLS = {*CHAT_HISTORY_TOOL_NAMES, SEARCH_MEMORY}
 
 _NEVER_EXPIRES = "never"
+_BAD_EXPIRY = (
+    "Not saved. expires_at must be a date (YYYY-MM-DD), an ISO 8601 time, or 'never'."
+)
 _DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 _SAW_OTHER_PROJECT = (
@@ -75,8 +78,8 @@ _ENTRY_OUTSIDE_PROJECT = (
 _SAVE_TOOL: ToolParam = {
     "name": SAVE_MEMORY,
     "description": (
-        "Save something to memory so that later chats know it. One entry covers one "
-        "topic. In a project chat, the entry applies only to that project; otherwise it "
+        "Save something to memory so that later chats know it. The user approves it "
+        "first. One entry covers one topic. In a project chat, the entry applies only to that project; otherwise it "
         "applies everywhere. To change an entry, pass its id with the full new text; "
         "without an id, an entry with the same subject and kind is replaced. The result "
         "lists similar entries: if one says the same thing, merge them into one and "
@@ -165,7 +168,8 @@ _DELETE_TOOL: ToolParam = {
     "name": DELETE_MEMORY,
     "description": (
         "Permanently delete one memory entry. Use it when the user asks to forget "
-        "something, or for an entry you have merged into another."
+        "something, or for an entry you have merged into another. The user approves it "
+        "first."
     ),
     "input_schema": {
         "type": "object",
@@ -208,6 +212,10 @@ class _SearchInput(BaseModel):
 
 class _DeleteInput(BaseModel):
     id: str = Field(min_length=1)
+
+
+def _no_entry(memory_id: str) -> str:
+    return f"No memory entry with id {memory_id}."
 
 
 def _text(text: str, *, is_error: bool = False) -> ToolResult:
@@ -254,6 +262,15 @@ def parse_expiry(raw: str, user_configuration: UserConfiguration | None) -> date
         return datetime.combine(next_day, time.min, zone)
     parsed = datetime.fromisoformat(raw)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=zone)
+
+
+def _expiry(params: _SaveInput, context: ToolContext) -> tuple[datetime | None, bool]:
+    """When the entry expires, and whether to remove the expiry it has."""
+    if params.expires_at is None:
+        return None, False
+    if params.expires_at.lower() == _NEVER_EXPIRES:
+        return None, True
+    return parse_expiry(params.expires_at, context.user_configuration), False
 
 
 def _describe(entry: Memory) -> str:
@@ -348,7 +365,26 @@ class MemoryToolHandler:
         return tool_name in self._tools
 
     def requires_approval(self, tool_name: str) -> bool:
-        return False
+        return tool_name in (SAVE_MEMORY, DELETE_MEMORY)
+
+    async def input_problem(
+        self, tool_name: str, tool_input: dict, context: ToolContext
+    ) -> str | None:
+        if context.user_id is None:
+            return None
+        try:
+            if tool_name == SAVE_MEMORY:
+                return await self._save_problem(
+                    _SaveInput.model_validate(tool_input), context.user_id, context
+                )
+            if tool_name == DELETE_MEMORY:
+                memory_id = _DeleteInput.model_validate(tool_input).id
+                view = MemoryView.chat(context.project_id)
+                if await self._provider.get(context.user_id, memory_id, view) is None:
+                    return _no_entry(memory_id)
+        except ValidationError as error:
+            return f"Invalid parameters: {error}"
+        return None
 
     async def execute(
         self, tool_name: str, tool_input: dict, context: ToolContext
@@ -366,40 +402,43 @@ class MemoryToolHandler:
             logger.exception("%s failed for user %s", tool_name, context.user_id)
             return _text(f"{tool_name} failed.", is_error=True)
 
-    async def _save(
-        self, tool_input: dict, user_id: str, context: ToolContext
-    ) -> ToolResult:
-        params = _SaveInput.model_validate(tool_input)
+    async def _save_problem(
+        self, params: _SaveInput, user_id: str, context: ToolContext
+    ) -> str | None:
         if _may_have_read_another_project(
             await self._messages.get_active_path(context.chat_id),
             await self._projects.list_for_user(user_id),
             context.project_id,
         ):
-            return _text(_SAW_OTHER_PROJECT, is_error=True)
-        view = MemoryView.chat(context.project_id)
-        location = MemoryLocation.of_chat(context.project_id)
+            return _SAW_OTHER_PROJECT
         if params.id is not None:
-            entry = await self._provider.get(user_id, params.id, view)
-            if entry is not None and entry.location != location:
-                return _text(_ENTRY_OUTSIDE_PROJECT, is_error=True)
+            entry = await self._provider.get(
+                user_id, params.id, MemoryView.chat(context.project_id)
+            )
+            if entry is None:
+                return f"Not saved. {_no_entry(params.id)}"
+            if entry.location != MemoryLocation.of_chat(context.project_id):
+                return _ENTRY_OUTSIDE_PROJECT
+        try:
+            _expiry(params, context)
+        except ValueError:
+            return _BAD_EXPIRY
+        return None
 
-        clear_expiry = (params.expires_at or "").lower() == _NEVER_EXPIRES
-        expires_at: datetime | None = None
-        if params.expires_at and not clear_expiry:
-            try:
-                expires_at = parse_expiry(params.expires_at, context.user_configuration)
-            except ValueError:
-                return _text(
-                    "Not saved. expires_at must be a date (YYYY-MM-DD), an ISO 8601 "
-                    "time, or 'never'.",
-                    is_error=True,
-                )
+    async def _save(
+        self, tool_input: dict, user_id: str, context: ToolContext
+    ) -> ToolResult:
+        params = _SaveInput.model_validate(tool_input)
+        problem = await self._save_problem(params, user_id, context)
+        if problem is not None:
+            return _text(problem, is_error=True)
+        expires_at, clear_expiry = _expiry(params, context)
 
         result = await self._provider.save(
             SaveMemoryRequest(
                 user_id=user_id,
-                view=view,
-                location=location,
+                view=MemoryView.chat(context.project_id),
+                location=MemoryLocation.of_chat(context.project_id),
                 kind=params.kind,
                 subject=params.subject,
                 content=params.content,
@@ -453,5 +492,5 @@ class MemoryToolHandler:
             user_id, params.id, MemoryView.chat(context.project_id)
         )
         if not deleted:
-            return _text(f"No memory entry with id {params.id}.", is_error=True)
+            return _text(_no_entry(params.id), is_error=True)
         return _text(json.dumps({"status": "deleted", "id": params.id}))

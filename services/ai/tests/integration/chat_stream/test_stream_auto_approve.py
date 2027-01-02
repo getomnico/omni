@@ -328,7 +328,8 @@ class TestAlwaysAllow:
         await always_allow(db_pool, user_id)
         handler = SourceActionHandler()
         _install_scripted_registry(monkeypatch, handler)
-        llm = one_call(model_id, [{"same_kind": True}])
+        answers = {**SAFE, "contacts_people": True, "deletes_or_overwrites": True}
+        llm = one_call(model_id, [{"same_kind": True}, answers])
 
         events = await run(llm, redis_client, model_id, chat_id)
 
@@ -337,6 +338,25 @@ class TestAlwaysAllow:
             "always_allowed"
         )
         assert "OMNI-9" in llm.prompts[0]
+        assert '"Hello"' in llm.prompts[1]
+
+    @pytest.mark.parametrize("mode", ["ask", "auto"])
+    @pytest.mark.parametrize("answer", [{"asked_for": False}, {"goes_further": True}])
+    async def test_same_kind_asks_when_the_person_did_not_ask_for_it(
+        self, mode, answer, seeded_chat, redis_client, db_pool, monkeypatch
+    ):
+        chat_id, user_id, model_id = seeded_chat
+        await set_mode(db_pool, chat_id, mode)
+        await always_allow(db_pool, user_id)
+        handler = SourceActionHandler()
+        _install_scripted_registry(monkeypatch, handler)
+        llm = one_call(model_id, [{"same_kind": True}, {**SAFE, **answer}])
+
+        events = await run(llm, redis_client, model_id, chat_id)
+
+        assert handler.executions == []
+        [event] = of_type(events, "approval_required")
+        assert event["review_reason"] == "you didn't clearly ask for this"
 
     async def test_other_kind_asks(
         self, seeded_chat, redis_client, db_pool, monkeypatch

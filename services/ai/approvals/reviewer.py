@@ -15,6 +15,7 @@ from approvals.checks import (
     CHECK_FAILED_REASON,
     MAX_INPUT_CHARS,
     MAX_REASON_CHARS,
+    NOT_ASKED_REASON,
     TOO_LONG_REASON,
     CheckResponseError,
     parse_risk_answers,
@@ -22,6 +23,7 @@ from approvals.checks import (
     reason_to_ask,
     risk_prompt,
     same_kind_prompt,
+    was_asked_for,
 )
 from db.chats import ChatsRepository
 from db.configuration import ConfigurationRepository
@@ -108,7 +110,7 @@ class ApprovalReviewer:
         allowed = await configuration.get_always_allowed_actions(self._user_id)
         messages = (
             typed_messages(await MessagesRepository().get_active_path(self._chat_id))
-            if mode is ApprovalMode.AUTO
+            if mode is ApprovalMode.AUTO or allowed
             else []
         )
         decisions = await asyncio.gather(
@@ -154,12 +156,10 @@ class ApprovalReviewer:
             return _ask(TOO_LONG_REASON)
 
         try:
-            if examples and await self._is_same_kind(source, tool_input, examples):
-                return ApprovalDecision(
-                    approved_by=ApprovalSource.ALWAYS_ALLOWED,
-                    reason=ALWAYS_ALLOWED_REASON,
-                )
-            if not auto:
+            same_kind = bool(examples) and await self._is_same_kind(
+                source, tool_input, examples
+            )
+            if not same_kind and not auto:
                 return _ask(NEW_KIND_REASON)
             answers = parse_risk_answers(
                 await self._ask_model(
@@ -186,7 +186,13 @@ class ApprovalReviewer:
             )
             return _ask(CHECK_FAILED_REASON)
 
-        ask_reason = reason_to_ask(answers)
+        if same_kind:
+            # The person allowed this kind of action, whatever its risks, for when they ask
+            # for it. Text the assistant read could ask for it too.
+            runs = answers.only_reads or was_asked_for(answers)
+            ask_reason = None if runs else NOT_ASKED_REASON
+        else:
+            ask_reason = reason_to_ask(answers)
         logger.info(
             "Approval check of %s in chat %s: %s (%s)",
             tool_call["name"],
@@ -196,6 +202,11 @@ class ApprovalReviewer:
         )
         if ask_reason is not None:
             return _ask(ask_reason)
+        if same_kind:
+            return ApprovalDecision(
+                approved_by=ApprovalSource.ALWAYS_ALLOWED,
+                reason=ALWAYS_ALLOWED_REASON,
+            )
         return ApprovalDecision(
             approved_by=ApprovalSource.MODEL_CHECK,
             reason=answers.reason[:MAX_REASON_CHARS],

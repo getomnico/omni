@@ -6,10 +6,9 @@ import * as schema from '$lib/server/db/schema'
 process.env.ENCRYPTION_KEY ??= 'test-encryption-key-that-is-at-least-32-chars'
 process.env.ENCRYPTION_SALT ??= 'test-salt-16-chars-min'
 
+// Repositories capture `db` when their module loads, before the test database exists.
 vi.mock('$lib/server/db', () => ({
-    get db() {
-        return getTestDb()
-    },
+    db: new Proxy({}, { get: (_target, prop) => Reflect.get(getTestDb(), prop) }),
 }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
 
