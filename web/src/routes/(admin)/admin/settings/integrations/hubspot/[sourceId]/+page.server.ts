@@ -6,10 +6,9 @@ import { getSourceById, updateSourceById } from '$lib/server/db/sources'
 import { getConfig } from '$lib/server/config'
 import { SourceType } from '$lib/types'
 import { emitSourceUpdated } from '$lib/server/extensions/admin-events'
-import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-    const { user } = requireAdmin(locals)
+    requireAdmin(locals)
 
     const source = await getSourceById(params.sourceId)
 
@@ -21,15 +20,8 @@ export const load: PageServerLoad = async ({ params, locals }) => {
         throw error(400, 'Invalid source type for this page')
     }
 
-    const actionCredentials = await serviceCredentialsRepository.getByUserAndSource(
-        source.id,
-        user.id,
-    )
-
     return {
         source,
-        signedIn: actionCredentials !== null,
-        authorizedAccount: actionCredentials?.principalEmail ?? null,
     }
 }
 

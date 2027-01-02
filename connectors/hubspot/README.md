@@ -32,13 +32,13 @@ Omni syncs with a [service key](https://developers.hubspot.com/docs/apps/develop
 
 Paste the key when you add the source. It is only used to sync.
 
-### HubSpot tools in chat
+### HubSpot tools
 
-To let people work with HubSpot from chat, Omni uses [HubSpot's MCP server](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server). Each person signs in to HubSpot and acts with their own access.
+So that Omni can use HubSpot for your users, it connects to [HubSpot's MCP server](https://developers.hubspot.com/docs/apps/developer-platform/build-apps/integrate-with-the-remote-hubspot-mcp-server). Each user signs in with their own account and has their own access.
 
 1. In HubSpot, open Development, then MCP Connectors, and create an MCP connector. Set its redirect URL to `<your Omni address>/api/oauth/callback`.
 2. In Omni, add the client ID and secret for HubSpot under Settings, Integrations, OAuth apps.
-3. Open the HubSpot source and select **Sign in to HubSpot**. The tools appear in chat after the first person signs in.
+3. Each user signs in to HubSpot under Settings, Connections. The tools show after the first user signs in.
 
 ## Syncing
 
