@@ -63,12 +63,15 @@ async def test_record_is_for_its_owner_and_super_admins(hubspot, sync) -> None:
     )
 
 
-@pytest.mark.parametrize("owner_id", [None, "", "unknown", "archived", "queue"])
+@pytest.mark.parametrize(
+    "owner_id", [None, "", "unknown", "archived", "queue", "no-user"]
+)
 async def test_record_without_an_active_owner_is_for_super_admins(
     hubspot, sync, owner_id
 ) -> None:
     hubspot.owners += [
-        hubspot.owner("archived", "gone@example.com", archived=True),
+        hubspot.owner("archived", "ann@example.com", 2, archived=True),
+        hubspot.owner("no-user", "salesforce@example.com", 99),
         hubspot.owner("queue", None),
     ]
     hubspot.add_contact("1")
@@ -89,9 +92,16 @@ async def test_sync_fails_if_people_cannot_be_read(hubspot, sync, directory) -> 
     assert "crm.objects.owners.read" in ctx.fail.await_args.args[0]
 
 
+async def test_deactivated_super_admins_are_left_out(hubspot, sync) -> None:
+    hubspot.users.append({"id": "5", "email": "old@example.com", "superAdmin": True})
+    ctx = await sync()
+    members = ctx.emit_group_membership.await_args.kwargs["member_emails"]
+    assert members == ["root@example.com"]
+
+
 async def test_sync_fails_without_super_admins(hubspot, sync) -> None:
     hubspot.add_contact("1")
-    hubspot.users = []
+    hubspot.owners = []
     ctx = await sync()
     assert not ctx.documents
     ctx.fail.assert_awaited_once()

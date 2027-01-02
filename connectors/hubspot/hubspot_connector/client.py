@@ -7,6 +7,7 @@ from typing import Any
 
 from hubspot import HubSpot
 
+from .access import HubSpotAccess
 from .config import BATCH_SIZE, HUBSPOT_OBJECT_CONFIGS
 
 logger = logging.getLogger(__name__)
@@ -181,21 +182,33 @@ class HubSpotClient:
                 return items
             after = page.paging.next.after
 
-    async def get_owner_emails(self) -> dict[str, str]:
-        """Return the addresses of active owners by owner id.
+    async def get_access(self, super_admins_group: str) -> HubSpotAccess:
+        """Read who owns records and who is a super admin.
 
-        An owner can also be a queue, which has no address.
+        The list of owners also has queues, which have no address, and people
+        from a connected Salesforce who can't sign in to HubSpot. The list of
+        users doesn't say who is deactivated, but those aren't active owners.
         """
         owners = await self._list_directory(self._client.crm.owners.owners_api)
-        return {
-            owner.id: owner.email.lower()
-            for owner in owners
-            if owner.email and not owner.archived
-        }
-
-    async def get_super_admin_emails(self) -> list[str]:
         users = await self._list_directory(self._client.settings.users.users_api)
-        return sorted({user.email.lower() for user in users if user.super_admin})
+        user_ids = {user.id for user in users}
+        active = [
+            owner
+            for owner in owners
+            if owner.email and not owner.archived and str(owner.user_id) in user_ids
+        ]
+        active_ids = {str(owner.user_id) for owner in active}
+        return HubSpotAccess(
+            super_admins_group=super_admins_group,
+            super_admin_emails=sorted(
+                {
+                    user.email.lower()
+                    for user in users
+                    if user.super_admin and user.id in active_ids
+                }
+            ),
+            owner_emails={owner.id: owner.email.lower() for owner in active},
+        )
 
     def _get_api_for_type(self, object_type: str) -> Any:
         """Get the appropriate API client for the object type."""

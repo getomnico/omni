@@ -109,22 +109,16 @@ class HubSpotConnector(Connector):
         self, client: HubSpotClient, ctx: SyncContext
     ) -> HubSpotAccess:
         try:
-            owner_emails = await client.get_owner_emails()
-            super_admins = await client.get_super_admin_emails()
+            access = await client.get_access(super_admins_group(ctx.source_id))
         except ForbiddenError as e:
             raise HubSpotError(
                 "Can't read the HubSpot owners and users, who decide who can find a "
                 "record. The access token needs the scopes crm.objects.owners.read "
                 f"and crm.objects.users.read. {e}"
             ) from e
-        if not super_admins:
-            raise HubSpotError("HubSpot returned no super admins")
+        if not access.super_admin_emails:
+            raise HubSpotError("HubSpot returned no active super admins")
 
-        access = HubSpotAccess(
-            super_admins_group=super_admins_group(ctx.source_id),
-            super_admin_emails=super_admins,
-            owner_emails=owner_emails,
-        )
         await ctx.emit_group_membership(
             group_email=access.super_admins_group,
             group_name="HubSpot super admins",

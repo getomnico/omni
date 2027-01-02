@@ -240,22 +240,29 @@ class MockHubSpotAPI:
         self.should_fail_auth = False
         self.forbidden_types.clear()
         self.owners = [
-            self.owner("owner-1", "Ann@example.com"),
-            self.owner("owner-2", "bob@example.com"),
-            self.owner("owner-3", "carl@example.com"),
+            self.owner("owner-1", "Ann@example.com", 2),
+            self.owner("owner-2", "bob@example.com", 3),
+            self.owner("owner-3", "carl@example.com", 4),
+            self.owner("owner-4", "root@example.com", 1),
         ]
         self.users = [
             {"id": "1", "email": "Root@example.com", "superAdmin": True},
             {"id": "2", "email": "ann@example.com", "superAdmin": False},
+            {"id": "3", "email": "bob@example.com", "superAdmin": False},
+            {"id": "4", "email": "carl@example.com", "superAdmin": False},
         ]
 
     @staticmethod
     def owner(
-        owner_id: str, email: str | None, archived: bool = False
+        owner_id: str,
+        email: str | None,
+        user_id: int | None = None,
+        archived: bool = False,
     ) -> dict[str, Any]:
         return {
             "id": owner_id,
             "email": email,
+            "userId": user_id,
             "type": "PERSON" if email else "QUEUE",
             "archived": archived,
             "createdAt": "2024-01-01T00:00:00.000Z",
