@@ -11,6 +11,7 @@ import {
     requestOAuthCredentialValidation,
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthSourceBinding,
+    savedProvider,
 } from '$lib/server/oauth/connectorOAuth'
 import { OAuthStateManager } from '$lib/server/oauth/state'
 import {
@@ -21,7 +22,7 @@ import {
     type StartLinkResult,
 } from '$lib/server/oauth/startLink'
 import { losesWriteAccess, type SignInConfig } from '$lib/server/oauth/signInAccess'
-import { READ_ONLY_NOTICE } from '$lib/utils/oauth-return'
+import { READ_ONLY_NOTICE, withReadOnlyNotice } from '$lib/utils/oauth-return'
 import { userRepository } from '$lib/server/db/users'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
@@ -81,11 +82,6 @@ function sourceBindingsEqual(left: OAuthSourceBinding, right: OAuthSourceBinding
 function withErrorParam(path: string, errorCode: string): string {
     const separator = path.includes('?') ? '&' : '?'
     return `${path}${separator}error=${encodeURIComponent(errorCode)}`
-}
-
-function withNotice(path: string): string {
-    const separator = path.includes('?') ? '&' : '?'
-    return `${path}${separator}notice=${READ_ONLY_NOTICE}`
 }
 
 function returnToFromStateMetadata(metadata: Record<string, unknown> | undefined): string | null {
@@ -203,7 +199,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     }
 
     const { tokens, state, principalEmail, config, clientCreds, userinfo } = exchange
-    const credentialProvider = config.credential_provider ?? config.provider
+    const credentialProvider = savedProvider(config)
 
     if (state.user_id !== user.id) {
         throw error(403, 'OAuth state does not match the signed-in user')
@@ -605,15 +601,16 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                 flow.approvalChatId,
                 flow.sourceId,
                 flow.sourceType,
-                config.provider,
+                credentialProvider,
             )
             if (!approval) throw error(400, 'OAuth approval is no longer pending')
         }
         const lostWriteAccess =
-            flow.type === 'user_read' && losesWriteAccess(existing?.config, requiredScopes)
+            flow.type === 'user_read' &&
+            losesWriteAccess(existing?.config, config.scopes[source.sourceType])
         const credentialReady = await notifyOAuthCredentialReady(flow.sourceId, user.id)
         if (flow.returnTo && !flow.approvalId) {
-            throw redirect(302, lostWriteAccess ? withNotice(flow.returnTo) : flow.returnTo)
+            throw redirect(302, lostWriteAccess ? withReadOnlyNotice(flow.returnTo) : flow.returnTo)
         }
         const params = new URLSearchParams({ ok: 'true', sourceId: flow.sourceId })
         if (flow.approvalId) {
@@ -637,6 +634,10 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             const existingCredential = await serviceCredentialsRepository.getByUserAndSource(
                 existing.id,
                 user.id,
+            )
+            lostWriteAccess ||= losesWriteAccess(
+                existingCredential?.config,
+                config.scopes[sourceType],
             )
             const existingCredentials = existingCredential
                 ? decryptConfig(existingCredential.credentials)
@@ -758,7 +759,6 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
             })
-            lostWriteAccess ||= losesWriteAccess(existingCredential?.config, requiredScopes)
             await emitSourceUpdated(event, existing)
             await emitCredentialsSaved(event, {
                 sourceId: existing.id,
@@ -890,5 +890,5 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     }
 
     const returnTo = flow.returnTo ?? '/settings/integrations?success=connected'
-    throw redirect(302, lostWriteAccess ? withNotice(returnTo) : returnTo)
+    throw redirect(302, lostWriteAccess ? withReadOnlyNotice(returnTo) : returnTo)
 }

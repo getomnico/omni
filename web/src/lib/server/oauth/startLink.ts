@@ -1,3 +1,4 @@
+import { READ_ONLY_MESSAGE, READ_ONLY_NOTICE } from '$lib/utils/oauth-return'
 import { randomBytes, createHash, timingSafeEqual } from 'crypto'
 import { ulid } from 'ulid'
 import { getRedisClient } from '$lib/server/redis'
@@ -205,7 +206,10 @@ export function resultFromLocation(location: string): StartLinkResult {
             ok: url.searchParams.get('ok') === 'true',
             sourceId: url.searchParams.get('sourceId'),
             approvalId: url.searchParams.get('approvalId'),
-            message: url.searchParams.get('message'),
+            message:
+                url.searchParams.get('notice') === READ_ONLY_NOTICE
+                    ? READ_ONLY_MESSAGE
+                    : url.searchParams.get('message'),
             location: null,
         }
     }

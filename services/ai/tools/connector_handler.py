@@ -482,7 +482,7 @@ class ConnectorToolHandler:
         async with pool.acquire() as conn:
             user_credential = await conn.fetchrow(
                 """
-                SELECT id, provider, config
+                SELECT id, provider, auth_type, config
                 FROM service_credentials
                 WHERE source_id = $1 AND user_id = $2
                 LIMIT 1
@@ -491,6 +491,9 @@ class ConnectorToolHandler:
                 context.user_id,
             )
             if user_credential is not None:
+                if user_credential["auth_type"] != "oauth":
+                    return None
+
                 # connector-manager works out the scopes, and enforces them and the
                 # access. Checking here only makes the prompt appear earlier.
                 required_scopes = set(action.required_scopes or [])

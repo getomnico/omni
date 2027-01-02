@@ -99,6 +99,7 @@ export async function openConnectorOAuth(
         toast.error(result.message ?? 'Connection failed.')
     } else {
         toast.success('Connected.')
+        if (result.message) toast.info(result.message)
     }
     return result
 }

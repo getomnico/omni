@@ -219,6 +219,7 @@ class TestConnectorHandlerOAuthRequired:
             return _CredentialPool(
                 {
                     "id": "credential-1",
+                    "auth_type": "oauth",
                     "provider": "windshift",
                     "config": json.dumps(
                         {"granted_scopes": ["mcp:access", "items:read"]}
@@ -278,7 +279,12 @@ class TestConnectorHandlerOAuthRequired:
 
         async def fake_get_db_pool() -> _CredentialPool:
             return _CredentialPool(
-                {"id": "credential-1", "provider": "github", "config": config}
+                {
+                    "id": "credential-1",
+                    "auth_type": "oauth",
+                    "provider": "github",
+                    "config": config,
+                }
             )
 
         monkeypatch.setattr(connector_handler_module, "get_db_pool", fake_get_db_pool)
@@ -296,6 +302,48 @@ class TestConnectorHandlerOAuthRequired:
             )
         else:
             assert payload is None
+
+    @pytest.mark.asyncio
+    async def test_saved_token_does_not_ask_for_a_sign_in(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        handler = ConnectorToolHandler(
+            connector_manager_url="http://cm.test",
+            user_id="user-1",
+        )
+        handler._actions["github__create_issue"] = ConnectorAction(
+            source_id="src-1",
+            source_type="github",
+            source_name="GitHub",
+            action_name="create_issue",
+            description="Create an issue",
+            input_schema={"type": "object", "properties": {}},
+            mode="write",
+            required_scopes=["repo"],
+            supports_user_oauth=True,
+        )
+        handler._initialized = True
+
+        async def fake_get_db_pool() -> _CredentialPool:
+            return _CredentialPool(
+                {
+                    "id": "credential-1",
+                    "provider": "github",
+                    "auth_type": "api_key",
+                    "config": {},
+                }
+            )
+
+        monkeypatch.setattr(connector_handler_module, "get_db_pool", fake_get_db_pool)
+
+        assert (
+            await handler.check_oauth_required(
+                "github__create_issue",
+                {},
+                ToolContext(chat_id="c1", user_id="user-1"),
+            )
+            is None
+        )
 
     @pytest.mark.asyncio
     async def test_existing_credential_without_recorded_scopes_requires_oauth(
@@ -322,6 +370,7 @@ class TestConnectorHandlerOAuthRequired:
             return _CredentialPool(
                 {
                     "id": "credential-1",
+                    "auth_type": "oauth",
                     "provider": "windshift",
                     "config": {},
                 }
@@ -337,8 +386,7 @@ class TestConnectorHandlerOAuthRequired:
 
         assert payload is not None
         assert payload.oauth_start_url == (
-            "/api/oauth/start?source_id=src-1&flow=user_write&"
-            "required_scopes=items%3Awrite"
+            "/api/oauth/start?source_id=src-1&flow=user_write&required_scopes=items%3Awrite"
         )
 
     @pytest.mark.asyncio
@@ -366,6 +414,7 @@ class TestConnectorHandlerOAuthRequired:
             return _CredentialPool(
                 {
                     "id": "credential-1",
+                    "auth_type": "oauth",
                     "provider": "windshift",
                     "config": {
                         "granted_scopes": [

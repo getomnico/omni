@@ -4,7 +4,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum_test::{TestResponse, TestServer, TestServerConfig};
 use common::TEST_SOURCE_ID;
 use omni_connector_manager::create_app;
-use omni_connector_manager::remote_mcp::gateway::GatewayError;
+use omni_connector_manager::remote_mcp::gateway::{GatewayError, RemoteMcpConfig};
 use omni_connector_manager::scheduler::Scheduler;
 use omni_connector_manager::source_cleanup::SourceCleanup;
 use redis::AsyncCommands;
@@ -2342,18 +2342,18 @@ async fn test_mcp_server_writes_need_a_sign_in_that_allows_writing() {
     let fixture = common::setup_test_fixture().await.unwrap();
     let pool = fixture.state.db_pool.pool();
     let sources = SourceRepository::new(pool);
-    for (user_id, auth_type, access, allowed) in [
-        (Some(ACTING_USER_ID), AuthType::OAuth, "read", false),
-        (Some(ACTING_USER_ID), AuthType::OAuth, "write", true),
-        // One token for the whole organization has no user sign-in to check.
-        (None, AuthType::BearerToken, "read", true),
+    for (auth_type, access, allowed) in [
+        (AuthType::OAuth, "read", false),
+        (AuthType::OAuth, "write", true),
+        // The server uses one token for everyone now. An earlier sign-in doesn't matter.
+        (AuthType::BearerToken, "read", true),
     ] {
         let source_id = seed_source(pool, "jira", true).await;
         seed_atlassian_credential(
             pool,
             &source_id,
-            user_id,
-            auth_type,
+            Some(ACTING_USER_ID),
+            AuthType::OAuth,
             json!({"access_token": "token"}),
             json!({"access": access}),
         )
@@ -2363,10 +2363,16 @@ async fn test_mcp_server_writes_need_a_sign_in_that_allows_writing() {
             .await
             .unwrap()
             .unwrap();
+        let config = RemoteMcpConfig {
+            endpoint_url: "https://mcp.example.com/mcp".to_string(),
+            auth_type: Some(auth_type),
+            read_only: false,
+            destructive_tools_enabled: false,
+        };
         let result = fixture
             .state
             .remote_mcp_gateway
-            .require_write_access(&source, Some(ACTING_USER_ID))
+            .require_write_access(&source, &config, Some(ACTING_USER_ID))
             .await;
         assert_eq!(result.is_ok(), allowed);
         if !allowed {

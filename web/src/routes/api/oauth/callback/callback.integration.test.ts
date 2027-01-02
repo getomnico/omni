@@ -98,11 +98,20 @@ interface GrantedScopes {
     scope?: string | null
     requiredScopes?: string[]
     requestedScopes?: string[]
+    /** What the connector declares. */
+    scopes?: { read: string[]; write: string[] }
+    credentialProvider?: string
 }
 
 function exchangeFor(
     flow: Record<string, unknown>,
-    { scope = 'read write', requiredScopes = ['read'], requestedScopes }: GrantedScopes = {},
+    {
+        scope = 'read write',
+        requiredScopes = ['read'],
+        requestedScopes,
+        scopes = { read: ['read'], write: ['write'] },
+        credentialProvider,
+    }: GrantedScopes = {},
 ) {
     oauth.exchange.mockResolvedValue({
         tokens: { access_token: 'access', refresh_token: 'refresh', scope: scope ?? undefined },
@@ -116,7 +125,12 @@ function exchangeFor(
             },
         },
         principalEmail: 'me@example.com',
-        config: { provider: 'fake', token_endpoint: 'http://token.test' },
+        config: {
+            provider: 'fake',
+            credential_provider: credentialProvider,
+            token_endpoint: 'http://token.test',
+            scopes: { pullfiles: scopes },
+        },
         clientCreds: { clientId: 'client', clientSecret: 'secret' },
         userinfo: {},
     })
@@ -331,7 +345,11 @@ describe('a user signing in to an org source', () => {
 
     describe('again', () => {
         // Like GitHub, this app uses the same scopes for reading and writing.
-        const scopes = { scope: 'api', requiredScopes: ['api'] }
+        const scopes = {
+            scope: 'api',
+            requiredScopes: ['api'],
+            scopes: { read: ['api'], write: ['api'] },
+        }
 
         async function signIn(
             sourceId: string,
@@ -374,6 +392,24 @@ describe('a user signing in to an org source', () => {
 
             expect((await signIn(source.id, 'user_read')).location).not.toContain('notice')
             expect((await signIn(source.id, 'user_write')).location).not.toContain('notice')
+        })
+
+        it.each([
+            ['could write with the same scopes', ['api'], { read: ['api'], write: ['api'] }, true],
+            ['allowed a write scope', ['r', 'w'], { read: ['r'], write: ['r', 'w'] }, true],
+            ['allowed reading only', ['r', 'email'], { read: ['r'], write: ['r', 'w'] }, false],
+            ['is from an app without writes', ['r'], { read: ['r'], write: [] }, false],
+        ])('says so when an older sign-in %s', async (_, granted, declared, notice) => {
+            const source = await insertSource()
+            await signIn(source.id, 'user_read')
+            await getTestDb()
+                .update(schema.serviceCredentials)
+                .set({ config: { granted_scopes: granted } })
+                .where(eq(schema.serviceCredentials.sourceId, source.id))
+
+            exchangeFor({ type: 'user_read', sourceId: source.id }, { scopes: declared })
+            const location = String(await run(callback('?code=c&state=s')))
+            expect(location.includes('notice=read_only')).toBe(notice)
         })
 
         it('keeps the earlier sign-in when the new one fails', async () => {
@@ -456,9 +492,14 @@ describe('a callback without a session', () => {
 })
 
 describe('authorizing a tool from a chat', () => {
-    it.each(['user_read', 'user_write'])(
-        "approves the chat's pending %s sign-in and reports back",
-        async (type) => {
+    it.each([
+        ['user_read', 'fake', undefined],
+        ['user_write', 'fake', undefined],
+        // Like a custom MCP server.
+        ['user_write', 'shared', 'shared'],
+    ])(
+        "approves the chat's pending %s sign-in with %s and reports back",
+        async (type, provider, credentialProvider) => {
             const db = getTestDb()
             const source = await insertSource()
             const chatId = ulid()
@@ -473,16 +514,19 @@ describe('authorizing a tool from a chat', () => {
                 approvalType: 'oauth',
                 sourceId: source.id,
                 sourceType: 'pullfiles',
-                provider: 'fake',
+                provider,
             })
-            exchangeFor({
-                type,
-                sourceId: source.id,
-                sourceType: 'pullfiles',
-                approvalId,
-                approvalChatId: chatId,
-                returnTo: `/chat/${chatId}`,
-            })
+            exchangeFor(
+                {
+                    type,
+                    sourceId: source.id,
+                    sourceType: 'pullfiles',
+                    approvalId,
+                    approvalChatId: chatId,
+                    returnTo: `/chat/${chatId}`,
+                },
+                { credentialProvider },
+            )
 
             const location = await run(callback('?code=c&state=s'))
 

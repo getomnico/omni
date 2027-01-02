@@ -156,7 +156,7 @@ impl RemoteMcpGateway {
             return Err(GatewayError::ActionNotAvailable(action.to_string()));
         };
         if definition.mode == ActionMode::Write {
-            self.require_write_access(source, user_id).await?;
+            self.require_write_access(source, &config, user_id).await?;
         }
         let response = self
             .json_rpc(
@@ -491,9 +491,10 @@ impl RemoteMcpGateway {
     pub async fn require_write_access(
         &self,
         source: &Source,
+        config: &RemoteMcpConfig,
         user_id: Option<&str>,
     ) -> Result<(), GatewayError> {
-        let Some(user_id) = user_id else {
+        let (Some(AuthType::OAuth), Some(user_id)) = (config.auth_type, user_id) else {
             return Ok(());
         };
         let credential = CredentialService::new(self.db_pool.clone())

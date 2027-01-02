@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit'
 import { getSourceById } from '$lib/server/db/sources'
 import { toolApprovalRepository } from '$lib/server/db/tool-approvals'
-import { SourceType } from '$lib/types'
+import { IntegrationType, SourceType } from '$lib/types'
 import { individualConnectBlock } from '$lib/connector-setup'
 import { askAdminToAddOAuthApp, registrationFailedMessage } from '$lib/oauth/app-message'
 import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
@@ -14,6 +14,7 @@ import {
     isProviderConfigured,
     getOAuthConfigForSource,
     getOAuthManifestForSourceType,
+    savedProvider,
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthAuthorization,
     registersWithoutAdmin,
@@ -96,11 +97,6 @@ export async function checkConnectorOAuthStart(
 
         const source = await getSourceById(sourceId)
         if (!source || source.isDeleted) throw error(404, 'Source not found')
-        // While an admin keeps the write tools off, a sign-in has no use for write access.
-        const flow =
-            requestedFlow === 'user_write' && !allowsWriteTools(source)
-                ? 'user_read'
-                : requestedFlow
         if (
             isSalesforceNoSyncSource(source) &&
             !hasSourceBinding(source.config) &&
@@ -112,7 +108,7 @@ export async function checkConnectorOAuthStart(
             )
         }
         if (source.scope === 'user') {
-            if (flow === 'org_source') {
+            if (requestedFlow === 'org_source') {
                 throw error(400, 'org_source OAuth is only valid for org-wide sources')
             }
             if (source.createdBy !== user.id) {
@@ -126,6 +122,15 @@ export async function checkConnectorOAuthStart(
         if (!config) {
             throw error(501, `OAuth is not implemented for source_type=${source.sourceType} yet.`)
         }
+        // While an admin keeps the write tools off, a sign-in has no use for write access. Some
+        // connectors name write scopes only, so there is nothing else to ask for.
+        const canAskToRead =
+            source.integrationType === IntegrationType.REMOTE_MCP ||
+            (config.scopes[source.sourceType]?.read.length ?? 0) > 0
+        const flow =
+            requestedFlow === 'user_write' && !allowsWriteTools(source) && canAskToRead
+                ? 'user_read'
+                : requestedFlow
         if (flow === 'org_source' && config.supports_org_oauth === false) {
             throw error(400, 'This connector does not support OAuth for org sources')
         }
@@ -147,7 +152,7 @@ export async function checkConnectorOAuthStart(
                 approvalChatId,
                 sourceId,
                 source.sourceType,
-                config.provider,
+                savedProvider(config),
             )
             if (!approval) throw error(400, 'Invalid OAuth approval')
         }

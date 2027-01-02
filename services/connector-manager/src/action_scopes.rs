@@ -15,7 +15,9 @@ struct OAuthScopes {
 
 #[derive(Debug, Deserialize)]
 struct SourceTypeScopes {
+    #[serde(default)]
     read: Vec<String>,
+    #[serde(default)]
     write: Vec<String>,
 }
 

@@ -1,3 +1,4 @@
+import { savedScopes } from '$lib/server/oauth/signInAccess'
 import { serviceFetch } from '$lib/server/service-secret'
 import { createHash, randomBytes } from 'crypto'
 import { sql } from 'drizzle-orm'
@@ -214,6 +215,11 @@ export interface OAuthManifestConfig {
 
 /// What flow we're driving — encoded into the OAuth state so the single
 /// callback route can dispatch correctly.
+/** The provider that Omni saves with a sign-in. Custom MCP servers share one. */
+export function savedProvider(config: OAuthManifestConfig): string {
+    return config.credential_provider ?? config.provider
+}
+
 export type OAuthFlow =
     /// Source admin/personal connect: triggers source creation or attaches
     /// per-user creds to an existing org source.
@@ -1142,8 +1148,7 @@ async function allowedWriteScopes(
     userId: string,
 ): Promise<string[]> {
     const credential = await serviceCredentialsRepository.getByUserAndSource(sourceId, userId)
-    const { granted_scopes: granted } = (credential?.config ?? {}) as { granted_scopes?: unknown }
-    if (!Array.isArray(granted)) return []
+    const granted = savedScopes(credential?.config)
     return (config.scopes[sourceType]?.write ?? []).filter((scope) => granted.includes(scope))
 }
 
