@@ -92,6 +92,8 @@ The `SyncContext` object is passed to your `sync()` method and provides:
 - `ctx.emit(doc)` - Emit a new document
 - `ctx.emit_updated(doc)` - Emit a document update
 - `ctx.emit_deleted(external_id)` - Mark a document as deleted
+- `ctx.mark_seen(external_ids)` - Note documents that are in the app but that this sync doesn't emit
+- `ctx.remove_unseen()` - Remove documents that are no longer in the app, see below
 - `ctx.increment_scanned()` - Increment the scanned counter
 - `ctx.checkpoint` - Current sync checkpoint for resumability
 - `ctx.connector_state` - Durable source-level metadata outside the checkpoint
@@ -103,6 +105,33 @@ The `SyncContext` object is passed to your `sync()` method and provides:
 - `ctx.content_storage.save(content)` - Store content and get content_id
 - `ctx.content_storage.extract_and_store_content(data, mime_type, filename)` - Extract text from binary files (PDF, DOCX, etc.) and store, returns content_id
 - `ctx.content_storage.extract_text(data, mime_type, filename)` - Extract text from binary files without storing, returns text
+
+### Remove documents that are gone
+
+If the app can't tell you what was deleted, call `remove_unseen()` at the end of a sync that listed everything. Omni then removes the source's documents that the sync didn't see.
+
+```python
+for item in await api.list_everything():
+    if item.version == known_versions.get(item.id):
+        ctx.mark_seen([item.id])  # unchanged, so not emitted
+        continue
+    await ctx.emit(to_document(item))
+
+for external_id in await ctx.remove_unseen():
+    known_versions.pop(external_id, None)
+await ctx.complete({"versions": known_versions})
+```
+
+Call it only if all of these are true:
+
+- The sync listed every item that the source covers. A sync that asked only for changes did not.
+- No listing failed or was cut short. If one did, fail the sync or skip the call.
+- Every item in the app was emitted or marked as seen. Also mark unchanged items and items you couldn't read.
+
+Forget the documents it returns, or they won't be sent again if they come back. Others may stay for now:
+
+- Nothing is removed in a resumed, cancelled or realtime sync, or when the sync saw nothing at all.
+- If more than 50 documents and more than 20% of the source are missing, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
 
 ## Connector Protocol (HTTP)
 

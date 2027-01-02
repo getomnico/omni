@@ -234,55 +234,60 @@ async fn execute_sync(
         }
     }
 
-    // Detect and emit deletions
+    // A cancelled scan may have missed files.
     if !ctx.is_cancelled() {
-        let known_set: HashSet<String> = state.known_files.iter().cloned().collect();
-        let deleted_keys: Vec<String> = known_set.difference(&current_keys).cloned().collect();
-        let mut unsent_deletions = Vec::new();
-        if !deleted_keys.is_empty() {
-            pending.file_keys.extend(deleted_keys.iter().cloned());
+        let known: HashSet<String> = state.known_files.iter().cloned().collect();
+        let gone: Vec<String> = known.difference(&current_keys).cloned().collect();
+        if !gone.is_empty() {
+            pending.file_keys.extend(gone.iter().cloned());
             save_pending(ctx, pending).await?;
         }
 
-        for key in &deleted_keys {
-            if ctx.is_cancelled() {
-                unsent_deletions.push(key.clone());
-                continue;
-            }
-            let doc_id = document_id(ctx.source_id(), key);
+        let mut removed = HashSet::new();
+        // Still in Nextcloud, but too large or without text now.
+        for key in gone.iter().filter(|key| skipped_server_keys.contains(*key)) {
             let event = ConnectorEvent::DocumentDeleted {
                 sync_run_id: ctx.sync_run_id().to_string(),
                 source_id: ctx.source_id().to_string(),
-                document_id: doc_id,
+                document_id: document_id(ctx.source_id(), key),
             };
-            if let Err(e) = ctx.emit_event(event).await {
-                warn!("Failed to emit deletion event for {}: {}", key, e);
-                unsent_deletions.push(key.clone());
+            match ctx.emit_event(event).await {
+                Ok(()) => {
+                    removed.insert(document_id(ctx.source_id(), key));
+                }
+                Err(e) => warn!("Failed to emit deletion event for {}: {}", key, e),
             }
         }
 
-        // Remove stale etags. Keep etags for:
-        //   - indexed files (current_keys)
-        //   - unsupported-format files that still exist on the server (skipped_server_keys),
-        //     so their "skipped:{etag}" marker is not erased and the file is not
-        //     re-downloaded on every subsequent sync.
+        ctx.mark_seen(
+            current_keys
+                .iter()
+                .map(|key| document_id(ctx.source_id(), key)),
+        );
+        removed.extend(ctx.remove_unseen().await?);
+
+        // A document that stays for now keeps the access it was sent with. Its file is sent
+        // again, or the document removed, if the file comes back.
+        let kept: Vec<String> = gone
+            .into_iter()
+            .filter(|key| !removed.contains(&document_id(ctx.source_id(), key)))
+            .collect();
+        for key in &kept {
+            state.access.insert(key.clone(), None);
+        }
+
+        // Unsupported files that still exist keep their "skipped:" marker, so that they aren't
+        // downloaded again on every sync.
         state.etags.retain(|k, v| {
             current_keys.contains(k)
                 || (v.starts_with("skipped:") && skipped_server_keys.contains(k))
         });
-
-        state.access.retain(|k, _| current_keys.contains(k));
         state
             .paths
             .retain(|k, _| current_keys.contains(k) || skipped_server_keys.contains(k));
-
-        // Only update known_files when the scan completed in full. A cancelled
-        // paginated scan produces a partial current_keys (only directories visited
-        // so far), and persisting that would silently drop unvisited files from
-        // known_files. On the next complete sync, any of those files that were
-        // deleted from Nextcloud during the gap would never appear in deleted_keys
-        // and their documents would linger in the RAG index forever.
-        state.known_files = current_keys.into_iter().chain(unsent_deletions).collect();
+        state.known_files = current_keys.into_iter().chain(kept).collect();
+        let known: HashSet<&String> = state.known_files.iter().collect();
+        state.access.retain(|k, _| known.contains(k));
     }
 
     Ok((total_scanned, total_processed))

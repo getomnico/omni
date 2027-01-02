@@ -190,6 +190,22 @@ impl Fixture {
             .collect())
     }
 
+    /// Stores documents that Omni indexed an hour ago.
+    pub async fn hold_documents(&self, source_id: &str, document_ids: &[String]) -> Result<()> {
+        sqlx::query(
+            r#"
+            INSERT INTO documents (id, source_id, external_id, title, last_indexed_at)
+            SELECT left(md5(external_id), 26), $1, external_id, 'Title', now() - interval '1 hour'
+            FROM unnest($2::text[]) AS external_id
+            "#,
+        )
+        .bind(source_id)
+        .bind(document_ids)
+        .execute(self.pool())
+        .await?;
+        Ok(())
+    }
+
     pub async fn content(&self, content_id: &str) -> Result<String> {
         PostgresStorage::new(self.pool().clone())
             .get_text(content_id)

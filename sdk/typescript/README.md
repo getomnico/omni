@@ -113,6 +113,8 @@ class SyncContext {
   emit(doc: Document): Promise<void>;
   emitUpdated(doc: Document): Promise<void>;
   emitDeleted(externalId: string): Promise<void>;
+  markSeen(externalIds: Iterable<string>): void;
+  removeUnseen(): Promise<string[]>;
   emitError(externalId: string, error: string): void;
   incrementScanned(): Promise<void>;
   saveState(state: Record<string, unknown>): Promise<void>;
@@ -121,6 +123,36 @@ class SyncContext {
   isCancelled(): boolean;
 }
 ```
+
+### Remove documents that are gone
+
+If the app can't tell you what was deleted, call `removeUnseen()` at the end of a sync that listed everything. Omni then removes the source's documents that the sync didn't see.
+
+```typescript
+for (const item of await api.listEverything()) {
+  if (item.version === knownVersions[item.id]) {
+    ctx.markSeen([item.id]); // unchanged, so not emitted
+    continue;
+  }
+  await ctx.emit(toDocument(item));
+}
+
+for (const externalId of await ctx.removeUnseen()) {
+  delete knownVersions[externalId];
+}
+await ctx.complete({ versions: knownVersions });
+```
+
+Call it only if all of these are true:
+
+- The sync listed every item that the source covers. A sync that asked only for changes did not.
+- No listing failed or was cut short. If one did, fail the sync or skip the call.
+- Every item in the app was emitted or marked as seen. Also mark unchanged items and items you couldn't read.
+
+Forget the documents it returns, or they won't be sent again if they come back. Others may stay for now:
+
+- Nothing is removed in a resumed, cancelled or realtime sync, or when the sync saw nothing at all.
+- If more than 50 documents and more than 20% of the source are missing, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing.
 
 ### ContentStorage
 
