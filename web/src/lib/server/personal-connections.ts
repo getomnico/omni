@@ -99,18 +99,20 @@ export async function loadPersonalConnectorOffers({
             connector.sourceTypes.map((sourceType) => [sourceType, connector.description] as const),
         ),
     )
-    const providedByOrgMap = new Map<
-        string,
-        { name: string; description: string | undefined; sourceType: string }
-    >()
+    const providedByOrgMap = new Map<string, Omit<OrgProvidedApp, 'id'>>()
     for (const source of orgSources) {
         if (!orgSourceCoversUser(source, email)) continue
         const key = connectorIdBySourceType.get(source.sourceType) ?? source.id
-        if (providedByOrgMap.has(key)) continue
+        const app = providedByOrgMap.get(key)
+        if (app) {
+            app.sourceIds.push(source.id)
+            continue
+        }
         providedByOrgMap.set(key, {
             name: connectorNameBySourceType.get(source.sourceType) ?? source.name,
             description: connectorDescriptionBySourceType.get(source.sourceType),
             sourceType: source.sourceType,
+            sourceIds: [source.id],
         })
     }
     const providedByOrg = [...providedByOrgMap].map(([id, value]) => ({ id, ...value }))

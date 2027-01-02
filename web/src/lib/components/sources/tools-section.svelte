@@ -22,9 +22,6 @@
     let { tools, oauthApp, returnTo, ownOAuthApp, writeSetting }: Props = $props()
 
     const signIn = $derived(tools.signIn)
-    const signInUrl = $derived(
-        signIn ? `${signIn.url}&return_to=${encodeURIComponent(returnTo)}` : null,
-    )
     const appReady = $derived(oauthApp === null || oauthApp.state === 'ready')
     const hasTools = $derived(tools.read.length > 0 || tools.write.length > 0)
     const description = $derived(
@@ -33,13 +30,14 @@
     )
 </script>
 
-{#snippet signInButton(label: string)}
+{#snippet signInButton(label: string, startUrl: string)}
+    {@const url = `${startUrl}&return_to=${encodeURIComponent(returnTo)}`}
     <Button
         variant="outline"
         size="sm"
         class="cursor-pointer"
-        href={signInUrl}
-        onclick={(event: MouseEvent) => signInUrl && connectorOAuthLinkClick(event, signInUrl)}>
+        href={url}
+        onclick={(event: MouseEvent) => connectorOAuthLinkClick(event, url)}>
         {label}
     </Button>
 {/snippet}
@@ -50,7 +48,7 @@
             <OAuthAppPrompt status={oauthApp} isAdmin />
         {:else if signIn && !signIn.signedIn}
             {#snippet action()}
-                {@render signInButton('Sign in')}
+                {@render signInButton('Sign in', signIn.url)}
             {/snippet}
             <InlineAlert
                 tone="warning"
@@ -61,9 +59,16 @@
 
         <SettingRows>
             {#if signIn?.signedIn}
-                <SettingRow label="Your sign-in" description={signIn.account ?? 'Signed in'}>
+                {@const account = signIn.account ?? 'Signed in'}
+                <SettingRow
+                    label="Your sign-in"
+                    description={signIn.writeAccessUrl ? `${account} · Read access only` : account}>
                     {#if appReady}
-                        {@render signInButton('Sign in again')}
+                        {#if signIn.writeAccessUrl}
+                            {@render signInButton('Allow write access', signIn.writeAccessUrl)}
+                        {:else}
+                            {@render signInButton('Sign in again', signIn.url)}
+                        {/if}
                     {/if}
                 </SettingRow>
             {/if}

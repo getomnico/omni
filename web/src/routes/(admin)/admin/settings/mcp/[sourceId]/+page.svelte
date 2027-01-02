@@ -1,4 +1,5 @@
 <script lang="ts">
+    import ToolRows from '$lib/components/sources/tool-rows.svelte'
     import MaskedCredentialInput from '$lib/components/masked-credential-input.svelte'
     import { openConnectorOAuth } from '$lib/oauth/connect'
     import { goto, invalidateAll } from '$app/navigation'
@@ -238,7 +239,7 @@
             <SettingRows>
                 <SettingRow
                     label="Allow write tools"
-                    description="Chat still asks each user to approve every write.">
+                    description="Omni asks each user before it makes a change.">
                     <Switch bind:checked={writeToolsEnabled} aria-label="Allow write tools" />
                 </SettingRow>
                 <SettingRow
@@ -249,6 +250,12 @@
                         disabled={!writeToolsEnabled}
                         aria-label="Destructive tools" />
                 </SettingRow>
+                {#if data.tools}
+                    <ToolRows
+                        read={data.tools.read}
+                        write={data.tools.write}
+                        writesAllowed={writeToolsEnabled} />
+                {/if}
             </SettingRows>
         </Section>
 

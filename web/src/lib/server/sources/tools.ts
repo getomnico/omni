@@ -11,6 +11,8 @@ import { approvalActionLabel } from '$lib/utils/approval-display'
 const actionSchema = z.object({
     name: z.string(),
     mode: z.enum(['read', 'write']).default('write'),
+    // Absent when the scopes aren't known.
+    required_scopes: z.array(z.string()).nullish(),
     credential_scope: z.enum(['user', 'org']).default('user'),
     source_types: z.array(z.string()).default([]),
     admin_only: z.boolean().default(false),
@@ -145,16 +147,45 @@ async function signInFor(
     if (!pending && actions.every((action) => action.credential_scope === 'org')) return null
 
     const credential = await serviceCredentialsRepository.getByUserAndSource(source.id, userId)
-    const canWrite = writesAllowed && (scopes[source.sourceType]?.write.length ?? 0) > 0
+    const writeScopes = scopes[source.sourceType]?.write ?? []
+    const canWrite = writesAllowed && writeScopes.length > 0
     const params = new URLSearchParams({
         source_id: source.id,
         flow: canWrite ? 'user_write' : 'user_read',
     })
+    const missing =
+        canWrite && credential ? missingWriteScopes(actions, writeScopes, credential.config) : []
     return {
         signedIn: credential !== null,
         account: credential?.principalEmail ?? null,
         url: `/api/oauth/start?${params}`,
+        writeAccessUrl:
+            missing.length > 0
+                ? `/api/oauth/start?${new URLSearchParams({
+                      source_id: source.id,
+                      flow: 'user_write',
+                      required_scopes: missing.join(','),
+                  })}`
+                : null,
     }
+}
+
+/** Write scopes that the tools need and the user's sign-in did not give. */
+function missingWriteScopes(
+    actions: Action[],
+    writeScopes: string[],
+    credentialConfig: unknown,
+): string[] {
+    const granted = new Set(
+        z.object({ granted_scopes: z.array(z.string()) }).safeParse(credentialConfig).data
+            ?.granted_scopes,
+    )
+    const needed = actions
+        .filter((action) => action.mode === 'write')
+        .flatMap((action) => action.required_scopes ?? [])
+    return [...new Set(needed)].filter(
+        (scope) => writeScopes.includes(scope) && !granted.has(scope),
+    )
 }
 
 function toolTitle(name: string, sourceType: string): string {
