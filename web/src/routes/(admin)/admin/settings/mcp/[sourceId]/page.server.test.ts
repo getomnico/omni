@@ -3,7 +3,13 @@ import { IntegrationType } from '$lib/types'
 import { load } from './+page.server'
 
 vi.mock('$lib/server/authHelpers', () => ({
-    requireAdmin: vi.fn(),
+    requireAdmin: vi.fn(() => ({ user: { id: 'admin-1' } })),
+}))
+
+vi.mock('$lib/server/db/sources', () => ({ getSourceById: vi.fn(async () => null) }))
+vi.mock('$lib/server/sources/tools', () => ({
+    fetchToolConnectors: vi.fn(async () => []),
+    getSourceTools: vi.fn(),
 }))
 
 vi.mock('$lib/server/config', () => ({

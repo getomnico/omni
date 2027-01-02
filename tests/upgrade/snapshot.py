@@ -14,6 +14,14 @@ EXPECTED_CHANGES = {
     "token_usage_rollups": "omni-ai adds up token use from time to time",
 }
 
+# Columns that the upgrade rewrites on purpose, and what to compare instead. The rest of
+# the row still has to stay the same.
+COMPARED_AS = {
+    # Migration 148 stores "Allow write tools" in every source's config.
+    ("sources", "config"): "config - 'read_only' - 'write_tools_enabled'",
+    ("sources", "updated_at"): "null",
+}
+
 
 @dataclass
 class Table:
@@ -39,7 +47,9 @@ def read_columns(database: Database) -> dict[str, list[str]]:
 
 
 def read_rows(database: Database, table: str, columns: list[str]) -> Counter[str]:
-    names = ", ".join(f'"{column}"' for column in columns)
+    names = ", ".join(
+        COMPARED_AS.get((table, column), f'"{column}"') for column in columns
+    )
     return Counter(
         database.query(f'select md5(row({names})::text) from "{table}"').splitlines()
     )

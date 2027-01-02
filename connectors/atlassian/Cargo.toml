@@ -33,6 +33,7 @@ async-stream = "0.3"
 futures = { workspace = true }
 dashmap = { workspace = true }
 async-trait = { workspace = true }
+sha2 = "0.10"
 
 [dev-dependencies]
 shared = { path = "../../shared" }

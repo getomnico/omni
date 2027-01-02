@@ -46,6 +46,7 @@
     import OAuthAppsTable from '$lib/components/oauth-integrations/oauth-apps-table.svelte'
     import OAuthClientConfigDialog from '$lib/components/oauth-integrations/oauth-client-config-dialog.svelte'
     import { SourceType } from '$lib/types'
+    import { toolCountText } from '$lib/types/source-tools'
     import { getSourceNoun } from '$lib/utils/sources'
     import {
         ENABLE_CONNECTORS_DOCS_URL,
@@ -210,7 +211,7 @@
         tone: 'warning',
         label: 'Delegation off',
         tooltip:
-            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or have people connect their own accounts.",
+            "The Google connector runs without domain-wide delegation, so this source can't sync. Turn delegation on for the connector, or ask users to connect their own accounts.",
     }
 
     function usesDomainWideDelegation(sourceType: string): boolean {
@@ -311,9 +312,9 @@
         <div class="space-y-10">
             <SettingRows>
                 <SettingRow
-                    label="Let people skip approvals"
+                    label="Let users skip approvals"
                     for="skip-approvals"
-                    description="When on, people can use auto-approve mode and always allow actions they choose. It only applies to sources where you allow write tools.">
+                    description="When on, users can use auto-approve mode and always allow actions they choose. Actions in a source also need write tools allowed there. Auto-approve also covers saving a memory the user asked for.">
                     <Switch
                         id="skip-approvals"
                         class="cursor-pointer"
@@ -356,9 +357,12 @@
                                 !isSyncDisabled &&
                                 !isPushed &&
                                 !state.connectorWait}
+                            {@const toolCount = data.toolCounts[source.id] ?? 0}
                             <ListRow
                                 title={source.name}
-                                meta={state.meta}
+                                meta={[state.meta, toolCount > 0 ? toolCountText(toolCount) : null]
+                                    .filter(Boolean)
+                                    .join(' · ')}
                                 muted={state.muted}
                                 href={canConfigure
                                     ? getConfigureUrl(source.sourceType as SourceType, source.id)

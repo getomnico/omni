@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_imap::Client;
-use async_imap::types::Fetch;
+use async_imap::types::{Fetch, NameAttribute};
 use futures::StreamExt;
 use tokio_native_tls::TlsStream;
 use tracing::{debug, info, warn};
@@ -44,6 +44,14 @@ where
 /// the connector never changes any message flags or state.
 pub struct ImapSession {
     session: async_imap::Session<TlsStream<tokio::net::TcpStream>>,
+}
+
+/// A folder that can hold messages.
+pub struct MailFolder {
+    /// The name as the server lists it, used to open the folder.
+    pub name: String,
+    /// What separates a folder from its parent in `name`, if the server nests folders.
+    pub delimiter: Option<String>,
 }
 
 /// Raw message bytes with the associated IMAP UID.
@@ -103,29 +111,34 @@ impl ImapSession {
         let session = client
             .login(username, password)
             .await
-            .map_err(|(e, _)| anyhow::anyhow!("IMAP login failed: {}", e))
-            .context("Authentication failed")?;
+            .map_err(|(e, _)| anyhow::Error::new(e))
+            .context("IMAP login failed")?;
 
         info!("IMAP session established for {}", username);
         Ok(Self { session })
     }
 
-    /// List all accessible mailbox folders.
-    pub async fn list_folders(&mut self) -> Result<Vec<String>> {
+    /// List the folders that can hold messages. A partial list is an error, because the
+    /// sync removes whatever belongs to a folder that is missing from it.
+    pub async fn list_folders(&mut self) -> Result<Vec<MailFolder>> {
         let folders = with_timeout(COMMAND_TIMEOUT, "LIST", async {
-            let names = self
+            let mut stream = self
                 .session
                 .list(Some(""), Some("*"))
                 .await
                 .context("Failed to list IMAP folders")?;
 
             let mut folders = Vec::new();
-            let mut stream = names;
             while let Some(result) = stream.next().await {
-                match result {
-                    Ok(name) => folders.push(name.name().to_string()),
-                    Err(e) => warn!("Error listing folder: {}", e),
+                let name = result.context("Failed to read the IMAP folder list")?;
+                // \Noselect entries only group other folders and cannot be opened.
+                if name.attributes().contains(&NameAttribute::NoSelect) {
+                    continue;
                 }
+                folders.push(MailFolder {
+                    name: name.name().to_string(),
+                    delimiter: name.delimiter().map(str::to_string),
+                });
             }
             Ok::<_, anyhow::Error>(folders)
         })
@@ -151,19 +164,18 @@ impl ImapSession {
         Ok((uid_validity, exists))
     }
 
-    /// Fetch all current UIDs in the open folder.
+    /// Fetch the UIDs of the messages in the open folder, leaving out those marked
+    /// `\Deleted` and waiting to be removed, which mail clients no longer show.
     ///
-    /// Used for both new-message detection (`server_uids − indexed_uids`) and
-    /// deletion detection (`indexed_uids − server_uids`) in a single IMAP
-    /// round trip.
+    /// Used for both new-message and deletion detection in a single IMAP round trip.
     pub async fn fetch_all_uids(&mut self) -> Result<Vec<u32>> {
         let uids = with_timeout(
             COMMAND_TIMEOUT,
             "UID SEARCH",
-            self.session.uid_search("ALL"),
+            self.session.uid_search("UNDELETED"),
         )
         .await
-        .context("Failed to UID SEARCH ALL for deletion check")?;
+        .context("Failed to UID SEARCH UNDELETED")?;
 
         let mut sorted: Vec<u32> = uids.into_iter().collect();
         sorted.sort_unstable();

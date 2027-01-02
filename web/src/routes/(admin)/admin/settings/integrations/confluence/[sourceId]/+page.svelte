@@ -11,6 +11,7 @@
         SettingRows,
         UnsavedChangesGuard,
     } from '$lib/components/app'
+    import AtlassianHiddenEmails from '$lib/components/sources/atlassian-hidden-emails.svelte'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
     import { Loader2 } from '@lucide/svelte'
     import type { PageProps } from './$types'
@@ -142,6 +143,8 @@
             title="Couldn't save the configuration"
             description={formErrors.join(' ')} />
     {/if}
+
+    <AtlassianHiddenEmails readers={data.readers} />
 
     <Section title="Sync">
         <SettingRows>

@@ -83,7 +83,7 @@
     {open}
     title="Add Linear"
     logo={linearLogo}
-    description="Indexes issues, projects and documents."
+    guide="linear"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}

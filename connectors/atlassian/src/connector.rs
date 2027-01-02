@@ -350,32 +350,47 @@ impl Connector for AtlassianConnector {
     }
 
     fn actions(&self) -> Vec<ActionDefinition> {
-        vec![ActionDefinition {
-            origin: Default::default(),
-            name: "search_spaces".to_string(),
-            description: "Search Confluence spaces or Jira projects".to_string(),
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Search query to filter by name or key"
+        vec![
+            ActionDefinition {
+                origin: Default::default(),
+                name: "validate_credentials".to_string(),
+                description: "Check that the service account token works".to_string(),
+                input_schema: json!({"type": "object", "properties": {}}),
+                mode: ActionMode::Read,
+                credential_scope: ActionCredentialScope::Org,
+                required_scopes: None,
+                source_types: Vec::new(),
+                admin_only: true,
+                actor_scoped: false,
+                hidden: true,
+            },
+            ActionDefinition {
+                origin: Default::default(),
+                name: "search_spaces".to_string(),
+                description: "Search Confluence spaces or Jira projects".to_string(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Search query to filter by name or key"
+                        },
+                        "type": {
+                            "type": "string",
+                            "description": "Whether to search Confluence spaces or Jira projects"
+                        }
                     },
-                    "type": {
-                        "type": "string",
-                        "description": "Whether to search Confluence spaces or Jira projects"
-                    }
-                },
-                "required": ["type"]
-            }),
-            mode: ActionMode::Read,
-            credential_scope: ActionCredentialScope::Org,
-            required_scopes: None,
-            source_types: Vec::new(),
-            admin_only: true,
-            actor_scoped: false,
-            hidden: false,
-        }]
+                    "required": ["type"]
+                }),
+                mode: ActionMode::Read,
+                credential_scope: ActionCredentialScope::Org,
+                required_scopes: None,
+                source_types: Vec::new(),
+                admin_only: true,
+                actor_scoped: false,
+                hidden: false,
+            },
+        ]
     }
 
     fn search_operators(&self) -> Vec<SearchOperator> {
@@ -399,6 +414,29 @@ impl Connector for AtlassianConnector {
                 operator: "assignee".to_string(),
                 attribute_key: "assignee".to_string(),
                 value_type: "person".to_string(),
+            },
+            SearchOperator {
+                operator: "reporter".to_string(),
+                attribute_key: "reporter".to_string(),
+                value_type: "person".to_string(),
+            },
+            SearchOperator {
+                operator: "priority".to_string(),
+                attribute_key: "priority".to_string(),
+                value_type: "text".to_string(),
+            },
+            // "type" and "space" already mean something else in Omni: the first
+            // is built in, and connectors share one list of operators, where
+            // Google Chat and ClickUp use the second for different attributes.
+            SearchOperator {
+                operator: "issuetype".to_string(),
+                attribute_key: "issue_type".to_string(),
+                value_type: "text".to_string(),
+            },
+            SearchOperator {
+                operator: "confluence_space".to_string(),
+                attribute_key: "space".to_string(),
+                value_type: "text".to_string(),
             },
         ]
     }
@@ -425,6 +463,11 @@ impl Connector for AtlassianConnector {
     ) -> Result<Response> {
         info!("Action requested: {}", action);
         match action {
+            "validate_credentials" => Ok(self
+                .sync_manager
+                .check_credentials(&credentials.ok_or_else(|| anyhow!("Credentials are required"))?)
+                .await?
+                .into_response()),
             "search_spaces" => Ok(handle_search_spaces(params, credentials)
                 .await
                 .into_response()),

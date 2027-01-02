@@ -11,6 +11,8 @@ import { loadConnectorSetupForSourceType } from '$lib/server/connector-setup'
 import { sourcesRepository } from '$lib/server/repositories/sources'
 import type { Source, SyncRun } from '$lib/server/db/schema'
 import { getOAuthApp } from '$lib/server/oauth/appStatus'
+import { getOAuthConfigForSource } from '$lib/server/oauth/connectorOAuth'
+import { fetchToolConnectors, getSourceTools } from '$lib/server/sources/tools'
 import type { LayoutServerLoad } from './$types.js'
 
 interface ConnectorManagerSourceOverview {
@@ -58,7 +60,7 @@ function mapSyncRun(run: Record<string, string | number | null>): SyncRun {
 }
 
 export const load: LayoutServerLoad = async ({ params, locals }) => {
-    requireAdmin(locals)
+    const { user } = requireAdmin(locals)
 
     if (!params.sourceId) {
         return {
@@ -71,6 +73,8 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             connector: null,
             connectorDeployment: null,
             oauthApp: null,
+            tools: null,
+            ownOAuthApp: false,
         }
     }
 
@@ -94,6 +98,8 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             connector: null,
             connectorDeployment: null,
             oauthApp: null,
+            tools: null,
+            ownOAuthApp: false,
         }
     }
 
@@ -111,8 +117,15 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
         }),
     ])
     const source = mapSource(overview.source)
-    const [oauthApp, connector] = await Promise.all([
+    const [oauthApp, tools, connector] = await Promise.all([
         getOAuthApp(source),
+        fetchToolConnectors()
+            .then((connectors) => getSourceTools(connectors, source, user.id))
+            .catch((error) => {
+                // The rest of the page still works without the tools.
+                locals.logger.warn('Failed to load the tools for this source', error)
+                return null
+            }),
         connectorDeployment
             ? loadConnectorSetupForSourceType(source.sourceType)
                   .then((setup) => setup.info)
@@ -123,9 +136,15 @@ export const load: LayoutServerLoad = async ({ params, locals }) => {
             : null,
     ])
 
+    const ownOAuthApp = tools?.signIn
+        ? Boolean((await getOAuthConfigForSource(source))?.client_config_provider_template)
+        : false
+
     return {
         source,
         oauthApp,
+        tools,
+        ownOAuthApp,
         health: overview.health,
         syncRuns: overview.sync_runs.map(mapSyncRun),
         hasWriteTools: overview.has_write_tools,

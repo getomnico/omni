@@ -53,6 +53,8 @@ export type ParsedAuthorizeRequest =
 
 interface PendingDesktopCode {
     userId: string
+    /** Whether the user had a second factor, and so had passed it, when they allowed the device. */
+    hadSecondFactor: boolean
     codeChallenge: string
     deviceName: string
     platform: DesktopPlatform
@@ -156,6 +158,7 @@ export async function createDesktopCode(
     const code = randomSecret()
     const pending: PendingDesktopCode = {
         userId,
+        hadSecondFactor: await hasSecondFactor(userId),
         codeChallenge: request.codeChallenge,
         deviceName: request.deviceName,
         platform: request.platform,
@@ -170,9 +173,13 @@ function parsePendingCode(raw: string): PendingDesktopCode {
     if (typeof value !== 'object' || value === null) {
         throw new Error('Stored desktop code is not an object')
     }
-    const { userId, codeChallenge, deviceName, platform } = value as Record<string, unknown>
+    const { userId, hadSecondFactor, codeChallenge, deviceName, platform } = value as Record<
+        string,
+        unknown
+    >
     if (
         typeof userId !== 'string' ||
+        typeof hadSecondFactor !== 'boolean' ||
         typeof codeChallenge !== 'string' ||
         typeof deviceName !== 'string' ||
         typeof platform !== 'string' ||
@@ -180,7 +187,7 @@ function parsePendingCode(raw: string): PendingDesktopCode {
     ) {
         throw new Error('Stored desktop code is malformed')
     }
-    return { userId, codeChallenge, deviceName, platform }
+    return { userId, hadSecondFactor, codeChallenge, deviceName, platform }
 }
 
 function verifierMatches(verifier: string, challenge: string): boolean {
@@ -215,6 +222,12 @@ export async function exchangeDesktopCode(
         pending.platform,
         hashSecret(deviceToken),
     )
+    // A first factor added since the user allowed the device signs out every device without one.
+    // Checked once the device exists, so that either this or that sign-out sees the other.
+    if (!pending.hadSecondFactor && (await hasSecondFactor(pending.userId))) {
+        await revokeDesktopDevice(device.id, pending.userId)
+        return { ok: false, error: 'invalid_grant' }
+    }
     return { ok: true, deviceId: device.id, deviceToken, userId: pending.userId }
 }
 
@@ -269,8 +282,9 @@ export async function issueDesktopSession(
     userId: string,
 ): Promise<{ token: string; session: Session } | null> {
     const token = generateSessionToken()
-    // The device was allowed from a session that passed the user's second factor, if they had one,
-    // so its sessions count as having passed it, like a remembered device.
+    // The device was allowed from a session that passed the user's second factor, so its sessions
+    // count as having passed it, like a remembered device. Devices allowed before the user had one
+    // are signed out when they add it.
     const secondFactor = await hasSecondFactor(userId)
     const session = await createSession(
         token,
@@ -297,8 +311,11 @@ export async function listDesktopDevices(userId: string): Promise<DeviceSummary[
  * Signs out every desktop device of the user. Called wherever all of a user's sessions end, such as
  * a password reset or deactivation, since a device token would otherwise get new sessions.
  */
-export async function revokeAllDesktopDevices(userId: string): Promise<void> {
-    for (const deviceId of await deviceRepository.revokeAllForUser(userId)) {
+export async function revokeAllDesktopDevices(
+    userId: string,
+    exceptDeviceId: string | null = null,
+): Promise<void> {
+    for (const deviceId of await deviceRepository.revokeAllForUser(userId, exceptDeviceId)) {
         await invalidateDeviceSessions(deviceId)
         await publishClose(deviceId, 'revoked', null)
     }

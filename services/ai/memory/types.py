@@ -164,6 +164,8 @@ class SaveMemoryRequest:
     clear_expiry: bool = False
     # Refuse the write instead of replacing an entry that has the same subject.
     create_only: bool = False
+    # False to refuse a note that only fits by pushing another one out.
+    may_evict: bool = True
 
 
 @dataclass(frozen=True)

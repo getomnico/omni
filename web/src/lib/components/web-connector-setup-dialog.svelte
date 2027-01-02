@@ -129,7 +129,7 @@
     {open}
     title="Add website"
     logo={globeLogo}
-    description="Crawls a website and indexes its pages."
+    guide="web"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}

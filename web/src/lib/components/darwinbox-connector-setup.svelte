@@ -190,7 +190,7 @@
     {open}
     title="Add Darwinbox"
     logo={darwinboxLogo}
-    description="Syncs the employee directory and organization data. The dataset key controls which users and fields the API can access."
+    guide="darwinbox"
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -207,10 +207,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field
-                label="Authentication mode"
-                id="darwinbox-auth-mode"
-                help="Basic auth requires the Darwinbox API username, password and API key. Token modes use client credentials and only require an API key if your tenant expects it.">
+            <Field label="Authentication mode" id="darwinbox-auth-mode">
                 {#snippet children({ describedBy })}
                     <Select.Root type="single" bind:value={authMode}>
                         <Select.Trigger
@@ -348,7 +345,7 @@
                 label="Approved action participant emails"
                 id="darwinbox-participants"
                 optional
-                help="Leave empty to let every authenticated organization member invoke Darwinbox actions.">
+                help="Leave empty to let everyone use Darwinbox actions.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="darwinbox-participants"

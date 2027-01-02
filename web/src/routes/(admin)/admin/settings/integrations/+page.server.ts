@@ -25,6 +25,8 @@ import {
 import type { ConnectorDeployment } from '$lib/connector-enablement'
 import type { SyncRun } from '$lib/server/db/schema'
 import { getOAuthAppForSourceType } from '$lib/server/oauth/appStatus'
+import { fetchToolConnectors, getSourceTools } from '$lib/server/sources/tools'
+import { usableToolCount } from '$lib/types/source-tools'
 import { IntegrationType, SourceType, supportsDataSync, type AccessMode } from '$lib/types'
 import { compareConnectorsForDisplay, type ConnectorSetupInfo } from '$lib/connector-setup'
 import { loadConnectorCatalog } from '$lib/server/connector-setup'
@@ -96,7 +98,7 @@ async function buildConnectorCards(connectorIds: string[]): Promise<ConnectorSet
 }
 
 export const load: PageServerLoad = async ({ locals, fetch }) => {
-    requireAdmin(locals)
+    const { user } = requireAdmin(locals)
 
     const orgSources = await sourcesRepository.getOrgWide()
     const connectedSources = orgSources.filter((source) => supportsDataSync(source.integrationType))
@@ -332,6 +334,17 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
         locals.logger.warn('Failed to fetch MCP tab data', error)
     }
 
+    const toolCounts: Record<string, number> = {}
+    try {
+        const toolConnectors = await fetchToolConnectors()
+        for (const source of connectedSources) {
+            const tools = await getSourceTools(toolConnectors, source, user.id)
+            if (tools) toolCounts[source.id] = usableToolCount(tools)
+        }
+    } catch (error) {
+        locals.logger.warn('Failed to count the tools of each source', error)
+    }
+
     // An extension pushes data into a push source, so it has no sync or
     // settings here.
     const deliveryModes = await listDeliveryModes()
@@ -341,6 +354,7 @@ export const load: PageServerLoad = async ({ locals, fetch }) => {
 
     return {
         connectedSources,
+        toolCounts,
         pushSourceIds,
         latestSyncRuns,
         sourceHealth,

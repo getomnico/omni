@@ -204,6 +204,14 @@
     </Section>
     <Section title="2. Paste credentials">
         <div class="space-y-4">
+            <p class="text-muted-foreground text-sm">
+                Use a separate account for Omni.
+                <a
+                    href="https://docs.getomni.co/connectors/nextcloud#sharing-and-permissions"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-link hover:underline">Set up sharing</a>
+            </p>
             <Field label="Username" id="nc-user">
                 {#snippet children({ describedBy, invalid })}
                     <Input

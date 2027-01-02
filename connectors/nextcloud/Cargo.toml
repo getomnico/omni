@@ -27,6 +27,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 urlencoding = "2.1"
 quick-xml = "0.41"
+thiserror = { workspace = true }
 time = { workspace = true, features = ["parsing"] }
 
 [dev-dependencies]

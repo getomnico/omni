@@ -382,3 +382,29 @@ async def test_expiry_is_shown_in_the_block_and_in_results(tools, db_pool, user_
     assert block is not None and "expires 2099-12-31 18:30 UTC" in block
     found = await tools.execute("search_memory", {"query": "leave"}, context)
     assert "expires 2099-12-31 18:30 UTC" in _text(found)
+
+
+async def test_changing_memory_needs_approval_and_impossible_calls_are_not_asked(
+    tools, db_pool, user_id
+):
+    assert tools.requires_approval("save_memory")
+    assert tools.requires_approval("delete_memory")
+    assert not tools.requires_approval("search_memory")
+
+    context = await _context(db_pool, user_id)
+    entry = _entry("Offsite", "Goa in March")
+    assert await tools.input_problem("save_memory", entry, context) is None
+    memory_id = _saved_id(await tools.execute("save_memory", entry, context))
+    assert (
+        await tools.input_problem("delete_memory", {"id": memory_id}, context) is None
+    )
+
+    other = await _context(db_pool, await _create_user(db_pool))
+    for tool, tool_input in [
+        ("delete_memory", {"id": memory_id}),
+        ("delete_memory", {}),
+        ("save_memory", {**entry, "id": memory_id}),
+        ("save_memory", {**entry, "expires_at": "someday"}),
+        ("save_memory", {"subject": "Offsite"}),
+    ]:
+        assert await tools.input_problem(tool, tool_input, other) is not None

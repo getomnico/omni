@@ -17,4 +17,6 @@ export interface OrgProvidedApp {
     name: string
     description: string | undefined
     sourceType: string
+    /** The organization's sources behind this app. */
+    sourceIds: string[]
 }

@@ -37,6 +37,7 @@ from tests.integration.chat_stream.support import (
     _install_scripted_registry,
 )
 from tests.integration.chat_stream.test_stream_auto_approve import (
+    SAFE,
     SourceActionHandler,
     always_allow,
     one_call,
@@ -415,7 +416,7 @@ async def test_a_run_that_acted_without_asking_is_not_tried_again(
     handler = SourceActionHandler()
     _install_scripted_registry(monkeypatch, handler)
     task = await add_task(owner, due=this_hour())
-    replies = [{"same_kind": True}, {"same_kind": True}]
+    replies = [{"same_kind": True}, SAFE, {"same_kind": True}, SAFE]
     llm = one_call(owner.model_id, replies, fail_on_call=1)
     worker, _ = make_worker(llm, redis_client, owner)
 
@@ -436,7 +437,7 @@ async def test_a_run_that_acted_before_its_worker_died_is_not_tried_again(
     _install_scripted_registry(monkeypatch, handler)
     task = await add_task(owner, due=this_hour())
     worker, _ = make_worker(
-        one_call(owner.model_id, [{"same_kind": True}]), redis_client, owner
+        one_call(owner.model_id, [{"same_kind": True}, SAFE]), redis_client, owner
     )
     await run_due(worker)
     # As a worker that died after the action would have left it.
@@ -507,3 +508,25 @@ async def test_a_run_that_waits_emails_and_deleting_the_task_closes_it(
     await service.delete(owner.user_id, task.id)
     [run] = await runs_of(task)
     assert run.status is RunStatus.EXPIRED
+
+
+async def test_a_run_reads_settings_only_once_its_owner_joins(owner, redis_client):
+    task = await add_task(owner, due=this_hour())
+    llm = GatedRecordingLLM([("text", "Done."), ("text", "Sure.")], owner.model_id)
+    worker, app = make_worker(llm, redis_client, owner)
+    await run_due(worker)
+    [run] = await runs_of(task)
+
+    messages = MessagesRepository()
+    path = await messages.get_active_path(run.chat_id)
+    await messages.create(
+        run.chat_id,
+        {"role": "user", "content": "Why isn't Notion syncing?"},
+        parent_id=path[-1].id,
+    )
+    async with _client(app) as client:
+        await collect_sse_events(client, run.chat_id)
+
+    alone, joined = llm.calls
+    assert 'toolset="settings"' not in str(alone["system_prompt"])
+    assert 'toolset="settings"' in str(joined["system_prompt"])

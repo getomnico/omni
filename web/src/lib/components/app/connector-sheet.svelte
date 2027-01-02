@@ -2,6 +2,7 @@
     import type { Snippet } from 'svelte'
     import * as Sheet from '$lib/components/ui/sheet'
     import { Button } from '$lib/components/ui/button'
+    import SetupGuideLink from './setup-guide-link.svelte'
     import SourceLogo from './source-logo.svelte'
 
     interface Props {
@@ -12,6 +13,8 @@
         logo?: string
         /** One line under the title, in the body. */
         description?: string
+        /** The connector's page in the docs. It explains what the form leaves out. */
+        guide?: string
         /** "Add source": repeats the verb the user clicked. */
         submitLabel: string
         submitting?: boolean
@@ -30,6 +33,7 @@
         title,
         logo,
         description,
+        guide,
         submitLabel,
         submitting = false,
         submitDisabled = false,
@@ -59,8 +63,15 @@
                 onSubmit()
             }}>
             <Sheet.Body>
-                {#if description}
-                    <p class="text-muted-foreground text-sm">{description}</p>
+                {#if description || guide}
+                    <div class="space-y-2">
+                        {#if description}
+                            <p class="text-muted-foreground text-sm">{description}</p>
+                        {/if}
+                        {#if guide}
+                            <SetupGuideLink page={guide} />
+                        {/if}
+                    </div>
                 {/if}
                 {@render children()}
             </Sheet.Body>

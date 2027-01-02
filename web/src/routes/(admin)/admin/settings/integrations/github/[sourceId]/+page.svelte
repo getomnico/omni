@@ -44,10 +44,6 @@
         <SettingRows>
             <SourcePauseRow bind:enabled />
         </SettingRows>
-        <p class="text-muted-foreground mt-3 text-sm">
-            All repositories accessible to the connected account will be indexed, including issues,
-            pull requests, and discussions.
-        </p>
     </Section>
 
     <SaveBar

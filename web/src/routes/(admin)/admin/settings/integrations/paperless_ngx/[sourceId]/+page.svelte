@@ -7,6 +7,7 @@
         SaveBar,
         Section,
         SettingRows,
+        SetupGuideLink,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
@@ -78,10 +79,7 @@
     </Section>
 
     <Section title="Connection">
-        <Field
-            label="Paperless-ngx URL"
-            id="base_url"
-            help="The base URL of your paperless-ngx instance.">
+        <Field label="Paperless-ngx URL" id="base_url">
             {#snippet children({ describedBy, invalid })}
                 <Input
                     id="base_url"
@@ -96,10 +94,13 @@
     </Section>
 
     <Section title="Credentials">
+        {#snippet action()}
+            <SetupGuideLink page="paperless" />
+        {/snippet}
         <Field
             label="API key"
             id="api_key"
-            help="Generate an API token in paperless-ngx under Settings → API.">
+            help="Its user must be able to view users, documents, tags, correspondents, document types, storage paths and custom fields.">
             {#snippet children({ describedBy, invalid })}
                 <MaskedCredentialInput
                     id="api_key"

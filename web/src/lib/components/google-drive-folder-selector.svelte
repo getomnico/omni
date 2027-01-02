@@ -23,7 +23,7 @@
         selected = $bindable([] as FolderPathFilter[]),
         disabled = false,
         label = 'Folders to index',
-        description = 'Select specific My Drive folders, shared drives, or shared-drive folders. Leave empty to index everything.',
+        description = 'Leave empty to index everything.',
         onSelectedChange = undefined as ((selected: FolderPathFilter[]) => void) | undefined,
         action = 'discover_folders',
     }: {

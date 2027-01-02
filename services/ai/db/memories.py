@@ -603,6 +603,8 @@ async def _make_room_for_note(conn: Conn, request: SaveMemoryRequest) -> list[Me
     excess = _required(count) + 1 - limit
     if excess <= 0:
         return []
+    if not request.may_evict:
+        raise NotesFullError(request.location, limit)
     # Same recency as the always-loaded block, so the note evicted is the one listed last.
     rows = await conn.fetch(
         f"""

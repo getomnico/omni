@@ -184,17 +184,19 @@ async def _insert_source(
     is_active: bool,
     created_by: str,
     is_deleted: bool = False,
+    allow_write_tools: bool = False,
 ):
     """Insert a source row into the real test database."""
     await conn.execute(
         """INSERT INTO sources (id, name, source_type, config, is_active, is_deleted, created_by)
-           VALUES ($1, $2, $3, '{}', $4, $5, $6)""",
+           VALUES ($1, $2, $3, jsonb_build_object('read_only', $7::boolean), $4, $5, $6)""",
         source_id,
         name,
         source_type,
         is_active,
         is_deleted,
         created_by,
+        not allow_write_tools,
     )
 
 
@@ -537,6 +539,7 @@ async def test_connector_actions_from_connector_manager_are_loadable(
             source_type="gmail",
             is_active=True,
             created_by=test_user,
+            allow_write_tools=True,
         )
 
     manifest = {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
 use tokio::fs::OpenOptions;
@@ -64,37 +64,54 @@ pub async fn write_new_file(path: &Path, content: &[u8]) -> std::io::Result<()> 
     file.flush().await
 }
 
-/// A command that starts through the launcher, so it can only reach `dir` and has no network.
+/// Holds one folder per chat, emptied when the server starts. A chat id can't contain a dot, so
+/// this can't be a chat's folder.
+pub fn temp_root(config: &SandboxConfig) -> PathBuf {
+    config.scratch_dir.join(".tmp")
+}
+
+/// Where a chat's programs keep temporary files. It's outside the chat's folder, which is saved
+/// in git after every command.
+pub fn chat_temp_dir(config: &SandboxConfig, chat_dir: &Path) -> PathBuf {
+    temp_root(config).join(chat_dir.file_name().unwrap_or_default())
+}
+
+/// A command that starts through the launcher, so it can only reach `dir` and `temp_dir` and has
+/// no network.
 /// Everything the server starts on user files goes through here, because those files can make
 /// the program run other commands (git hooks, for example).
-pub fn sandboxed_command(config: &SandboxConfig, dir: &Path, args: &[&str]) -> Command {
+pub fn sandboxed_command(
+    config: &SandboxConfig,
+    dir: &Path,
+    temp_dir: &Path,
+    args: &[&str],
+) -> std::io::Result<Command> {
+    std::fs::create_dir_all(temp_dir)?;
     let mut cmd = if config.sandbox_enabled {
         let sandbox_exec = config
             .sandbox_exec_path
             .as_deref()
             .unwrap_or("sandbox-exec");
         let mut cmd = Command::new(sandbox_exec);
-        cmd.arg(dir.to_str().unwrap_or_default())
-            .arg("--")
-            .args(args);
+        cmd.arg(dir).arg(temp_dir).arg("--").args(args);
         cmd
     } else {
         let mut cmd = Command::new(args[0]);
         if args.len() > 1 {
             cmd.args(&args[1..]);
         }
-        cmd.current_dir(dir).env_clear().envs([
-            ("PATH", "/usr/local/bin:/usr/bin:/bin"),
-            ("HOME", dir.to_str().unwrap_or("/tmp")),
-            ("TMPDIR", "/tmp"),
-            ("PYTHONDONTWRITEBYTECODE", "1"),
-        ]);
+        cmd.current_dir(dir)
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .env("HOME", dir)
+            .env("TMPDIR", temp_dir)
+            .env("PYTHONDONTWRITEBYTECODE", "1");
         cmd
     };
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    cmd
+    Ok(cmd)
 }
 
 pub async fn run_command(
@@ -102,7 +119,8 @@ pub async fn run_command(
     chat_dir: &Path,
     args: &[&str],
 ) -> Result<ExecutionResult, String> {
-    let cmd = sandboxed_command(config, chat_dir, args);
+    let cmd = sandboxed_command(config, chat_dir, &chat_temp_dir(config, chat_dir), args)
+        .map_err(|e| format!("Cannot prepare the command: {e}"))?;
     let deadline = Duration::from_secs(config.execution_timeout);
     match timeout(deadline, bounded_output(cmd)).await {
         Ok(Ok(output)) => Ok(ExecutionResult {

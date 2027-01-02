@@ -24,6 +24,7 @@ const TOOL_INPUT_KEYS: Record<string, string> = {
     skill_search: 'query',
     load_skill: 'skill',
     send_email: 'subject',
+    get_settings: 'area',
     create_scheduled_task: 'name',
     update_scheduled_task: 'name',
     send_message: 'text',
@@ -155,6 +156,8 @@ const GROUPED_TOOL_LABELS: Record<string, { loading: string; loaded: string; nou
     load_tool_set: { loading: 'Loading', loaded: 'Loaded', noun: 'tool sets' },
     skill_search: { loading: 'Running', loaded: 'Ran', noun: 'skill searches' },
     load_skill: { loading: 'Loading', loaded: 'Loaded', noun: 'skills' },
+    get_settings: { loading: 'Checking', loaded: 'Checked', noun: 'settings areas' },
+    get_sync_history: { loading: 'Checking', loaded: 'Checked', noun: 'sync histories' },
     send_email: { loading: 'Sending', loaded: 'Sent', noun: 'emails' },
 }
 

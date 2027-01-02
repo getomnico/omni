@@ -728,7 +728,7 @@ pub async fn preview_pdf(
         )));
     }
 
-    // Outside /tmp, which user code can write to. A chat id can't contain a dot, so this can't
+    // A chat id can't contain a dot, so this can't
     // be a chat's folder. It's deleted when it goes out of scope, also if the client disconnects.
     let work_dir = tempfile::Builder::new()
         .prefix(".preview-")
@@ -781,7 +781,8 @@ async fn convert_to_pdf(
         &work_dir.to_string_lossy(),
         &input.to_string_lossy(),
     ];
-    let command = sandboxed_command(config, work_dir, &args);
+    let command = sandboxed_command(config, work_dir, &work_dir.join("tmp"), &args)
+        .map_err(|e| SandboxError::Internal(format!("Cannot prepare the conversion: {e}")))?;
     let child = bounded_output(command);
 
     let output = tokio::time::timeout(PDF_CONVERSION_TIMEOUT, child)

@@ -1,6 +1,6 @@
 <script lang="ts">
     import * as Sheet from '$lib/components/ui/sheet'
-    import { Section, SourceLogo } from '$lib/components/app'
+    import { Section, SetupGuideLink, SourceLogo } from '$lib/components/app'
     import { Button } from '$lib/components/ui/button'
     import { Checkbox } from '$lib/components/ui/checkbox'
     import * as Tabs from '$lib/components/ui/tabs'
@@ -709,6 +709,7 @@
             </Sheet.Description>
         </Sheet.Header>
         <Sheet.Body>
+            <SetupGuideLink page="google-workspace" />
             <Tabs.Root bind:value={activeTab} onValueChange={(v) => selectTab(v as GoogleAuthMode)}>
                 <Tabs.List aria-label="Google Workspace setup mode">
                     <Tabs.Trigger value="domain_wide_delegation" class="cursor-pointer">
@@ -756,9 +757,7 @@
                     </Section>
 
                     {#if connectDrive}
-                        <Section
-                            title="3. Limit what is indexed"
-                            description="Optionally restrict indexing to specific shared drives and folders.">
+                        <Section title="3. Limit what is indexed">
                             {#key driveSelectorRevision}
                                 <GoogleDriveFolderSelector
                                     bind:selected={driveFolderFilters}
@@ -789,10 +788,6 @@
                             <Alert.Root>
                                 <Loader2 class="h-4 w-4 animate-spin" />
                                 <Alert.Title>Checking Workspace group access</Alert.Title>
-                                <Alert.Description>
-                                    Verifying that this service account can list groups and group
-                                    members.
-                                </Alert.Description>
                             </Alert.Root>
                         {:else if groupAccessValidation.ok}
                             <Alert.Root>
@@ -800,8 +795,7 @@
                                 <Alert.Title>Workspace group access verified</Alert.Title>
                                 <Alert.Description>
                                     Found {groupAccessValidation.groups} groups and
-                                    {groupAccessValidation.memberships} active memberships. Group membership
-                                    events will be emitted during sync.
+                                    {groupAccessValidation.memberships} active memberships.
                                 </Alert.Description>
                             </Alert.Root>
                         {:else}
@@ -809,10 +803,8 @@
                                 <AlertCircle class="h-4 w-4" />
                                 <Alert.Title>Workspace group access required</Alert.Title>
                                 <Alert.Description>
-                                    {groupAccessValidation.error ??
-                                        'Enter your Workspace domain to validate group membership access.'}
-                                    The service account must be able to list Workspace groups and group
-                                    members before this source can be created.
+                                    {groupAccessValidation.error ?? 'Enter your Workspace domain.'}
+                                    The service account must be able to list groups and their members.
                                 </Alert.Description>
                             </Alert.Root>
                         {/if}
@@ -825,9 +817,8 @@
                             <Alert.Description>
                                 Add the service account email to each shared drive as
                                 <span class="font-medium"> Content manager </span> or
-                                <span class="font-medium"> Manager</span>. Viewer/Commenter roles
-                                cannot read ACLs and the sync will fail closed. This setup is
-                                Drive-only — Gmail and Google Chat are not available in this mode.
+                                <span class="font-medium"> Manager</span>. Omni cannot sync the
+                                drive with a lower role.
                             </Alert.Description>
                         </Alert.Root>
                     {/if}
@@ -839,7 +830,7 @@
                                 serviceAccountJson={saServiceAccountJson}
                                 authMode="service_account_direct"
                                 label="Shared drives to index"
-                                description="Search and select shared drives to index in full. Only whole drives are supported in this mode, and at least one is required."
+                                description="Select at least one. Omni indexes the whole drive."
                                 disabled={!saServiceAccountJson.trim()}
                                 onSelectedChange={handleSaSelectionChange} />
                         {/key}

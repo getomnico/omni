@@ -1,4 +1,6 @@
 use anyhow::{Context, Result};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
 use omni_connector_sdk::{ConnectorEvent, DocumentMetadata, DocumentPermissions};
 use serde::{Deserialize, Serialize};
@@ -11,13 +13,16 @@ use urlencoding::encode;
 /// `Source.connector_state` as `{ "folders": { "<folder>": FolderSyncState } }`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ImapConnectorState {
+    /// The mailbox the indexed messages came from, as `username@host`.
+    #[serde(default)]
+    pub account: Option<String>,
     /// Per-folder sync state keyed by folder name.
     #[serde(default)]
     pub folders: HashMap<String, FolderSyncState>,
 }
 
 /// Sync checkpoint for a single mailbox folder.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FolderSyncState {
     /// UIDVALIDITY value from the server.  If this changes the folder must be
     /// fully resynced because all UIDs have been reassigned.
@@ -39,6 +44,13 @@ pub struct FolderSyncState {
     /// when a full resync is requested.
     #[serde(default)]
     pub skipped_uids: HashSet<u32>,
+    /// The sync run of the last full sync that reached this folder.
+    #[serde(default)]
+    pub full_sync_run: Option<String>,
+    /// Whether the folder's documents carry its decoded name. Checkpoints from before
+    /// names were decoded don't have this.
+    #[serde(default)]
+    pub folder_name_decoded: bool,
 }
 
 impl ImapConnectorState {
@@ -55,7 +67,7 @@ impl ImapConnectorState {
 }
 
 /// A parsed email message ready for indexing.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedEmail {
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
@@ -145,7 +157,7 @@ impl ParsedEmail {
         content_id: String,
         account_display_name: &str,
         webmail_url_template: Option<&str>,
-        user_email: Option<&str>,
+        owner_email: &str,
     ) -> ConnectorEvent {
         build_thread_connector_event(
             &[self.clone()],
@@ -154,7 +166,7 @@ impl ParsedEmail {
             content_id,
             account_display_name,
             webmail_url_template,
-            user_email,
+            owner_email,
             false,
         )
     }
@@ -174,6 +186,54 @@ pub fn make_document_id(source_id: &str, folder: &str, uid: u32) -> String {
 
 pub fn make_thread_document_id(folder: &str, thread_id: &str) -> String {
     format!("imap-thread:{}:{}", urlenc(folder), encode(thread_id))
+}
+
+/// The ID of the document that holds these messages of one thread.
+pub fn thread_document_id(messages: &[ParsedEmail]) -> String {
+    let sorted = sort_thread_messages(messages);
+    let folder = &sorted
+        .first()
+        .expect("a thread has at least one message")
+        .folder;
+    make_thread_document_id(folder, &derive_thread_root(&sorted))
+}
+
+/// Decode a mailbox name from IMAP's modified UTF-7 (RFC 3501 5.1.3), so that it reads
+/// as the mail client shows it. Anything that is not validly encoded is kept as it is.
+pub fn decode_folder_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let Some(length) = rest[start + 1..].find('-') else {
+            rest = &rest[start..];
+            break;
+        };
+        let encoded = &rest[start + 1..start + 1 + length];
+        if encoded.is_empty() {
+            out.push('&');
+        } else {
+            match decode_utf7_run(encoded) {
+                Some(decoded) => out.push_str(&decoded),
+                None => out.push_str(&rest[start..start + length + 2]),
+            }
+        }
+        rest = &rest[start + length + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_utf7_run(encoded: &str) -> Option<String> {
+    let bytes = STANDARD_NO_PAD
+        .decode(encoded.replace(',', "/"))
+        .ok()
+        .filter(|bytes| bytes.len() % 2 == 0)?;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
 }
 
 pub fn generate_thread_content(messages: &[ParsedEmail]) -> String {
@@ -221,7 +281,7 @@ pub fn build_thread_connector_event(
     content_id: String,
     account_display_name: &str,
     webmail_url_template: Option<&str>,
-    user_email: Option<&str>,
+    owner_email: &str,
     is_update: bool,
 ) -> ConnectorEvent {
     let sorted_messages = sort_thread_messages(messages);
@@ -236,6 +296,7 @@ pub fn build_thread_connector_event(
     // intermediate message-ID when a dateless reply-without-References sorts first.
     let thread_id = derive_thread_root(&sorted_messages);
     let document_id = make_thread_document_id(&first.folder, &thread_id);
+    let folder_name = decode_folder_name(&first.folder);
 
     let title = sorted_messages
         .iter()
@@ -296,7 +357,7 @@ pub fn build_thread_connector_event(
     }
 
     let mut extra: HashMap<String, serde_json::Value> = HashMap::new();
-    extra.insert("folder".to_string(), json!(first.folder));
+    extra.insert("folder".to_string(), json!(folder_name));
     extra.insert("from".to_string(), json!(first.from));
     extra.insert("to".to_string(), json!(to_values));
     extra.insert("cc".to_string(), json!(cc_values));
@@ -345,14 +406,14 @@ pub fn build_thread_connector_event(
                 .to_string(),
         ),
         url,
-        path: Some(format!("{}/{}", account_display_name, first.folder)),
+        path: Some(format!("{}/{}", account_display_name, folder_name)),
         extra: Some(extra),
     };
 
     let attributes: HashMap<String, serde_json::Value> = {
         let mut a = HashMap::new();
         a.insert("source_name".to_string(), json!(account_display_name));
-        a.insert("folder".to_string(), json!(first.folder));
+        a.insert("folder".to_string(), json!(folder_name));
         a.insert("from".to_string(), json!(first.from));
         a.insert("to".to_string(), json!(to_values));
         a.insert("cc".to_string(), json!(cc_values));
@@ -382,7 +443,7 @@ pub fn build_thread_connector_event(
         };
         let doc_source_parts: Vec<&str> = [
             Some(account_display_name),
-            Some(first.folder.as_str()),
+            Some(folder_name.as_str()),
             date_part.as_deref(),
             subject_part,
         ]
@@ -399,9 +460,7 @@ pub fn build_thread_connector_event(
     // Email correspondents are NOT granted access - they are just metadata participants.
     let permissions = DocumentPermissions {
         public: false,
-        users: user_email
-            .map(|e| vec![e.to_lowercase()])
-            .unwrap_or_default(),
+        users: vec![owner_email.to_lowercase()],
         groups: vec![],
     };
 

@@ -1,6 +1,7 @@
 <script lang="ts">
     import '../app.css'
     import { Toaster } from '$lib/components/ui/sonner'
+    import NavigationProgress from '$lib/components/app/navigation-progress.svelte'
     import { registerServiceWorker } from '$lib/pwa/service-worker-client'
     import { notifyRunFinished, onDesktopNotificationClick } from '$lib/notifications/notifier'
     import { afterNavigate, goto } from '$app/navigation'
@@ -40,5 +41,6 @@
     })
 </script>
 
+<NavigationProgress />
 <Toaster />
 {@render children()}

@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, anyhow};
+use async_imap::error::Error as ImapError;
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -8,11 +9,18 @@ use omni_connector_sdk::{
 };
 use serde_json::{Value as JsonValue, json};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::timeout;
+use tracing::warn;
 
 use crate::client::ImapSession;
 use crate::config::{ImapAccountConfig, ImapCredentials};
 use crate::models::ImapConnectorState;
 use crate::sync::SyncManager;
+
+/// The connector manager gives up on an action after 30 seconds, so a server that never
+/// answers has to be reported before then.
+const ACTION_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct ImapConnector {
     sync_manager: Arc<SyncManager>,
@@ -28,14 +36,32 @@ impl ImapConnector {
         config: &ImapAccountConfig,
         credentials: &ImapCredentials,
     ) -> Result<JsonValue> {
-        let mut session =
-            ImapSession::connect(config, &credentials.username, &credentials.password).await?;
+        let connected = timeout(
+            ACTION_CONNECT_TIMEOUT,
+            ImapSession::connect(config, &credentials.username, &credentials.password),
+        )
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("Timed out connecting to the IMAP server")));
+        let mut session = match connected {
+            Ok(session) => session,
+            // The check itself worked, so its answer is a result and not a failed action.
+            Err(e) if action == "validate_credentials" => {
+                warn!("IMAP credentials check failed: {:#}", e);
+                let refused = matches!(
+                    e.downcast_ref::<ImapError>(),
+                    Some(ImapError::No(_) | ImapError::Bad(_))
+                );
+                let reason = if refused { "login" } else { "server" };
+                return Ok(json!({ "authenticated": false, "reason": reason }));
+            }
+            Err(e) => return Err(e),
+        };
         let result = match action {
             "validate_credentials" => Ok(json!({ "authenticated": true })),
             "list_folders" => session
                 .list_folders()
                 .await
-                .map(|f| json!({ "folders": f })),
+                .map(|f| json!({ "folders": f.into_iter().map(|f| f.name).collect::<Vec<_>>() })),
             other => Err(anyhow!("Action not supported: {}", other)),
         };
         session.logout().await;

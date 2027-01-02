@@ -172,6 +172,7 @@ from tools.toolsets import (
     build_builtin_toolsets,
     memory_toolset,
     scheduled_tasks_toolset,
+    settings_toolset,
 )
 
 router = APIRouter(tags=["chat"])
@@ -336,6 +337,7 @@ async def _build_registry(
     memory_enabled: bool,
     local_folder: LocalFolder | None,
     can_schedule: bool = False,
+    can_read_settings: bool = False,
     for_subagent: bool = False,
     on_load: OnLoad | None = None,
 ) -> RegistryResult:
@@ -381,6 +383,18 @@ async def _build_registry(
             scheduled_tasks_toolset(
                 ScheduledTaskService(state.provider_cache, state.redis_client),
                 can_email=await can_send_email(),
+            )
+        )
+    if can_read_settings:
+        catalog = connector_handler.connector_catalog
+        builtin_toolsets.append(
+            settings_toolset(
+                is_admin=is_admin,
+                running_source_types=(
+                    {str(connector["source_type"]) for connector in catalog}
+                    if catalog is not None
+                    else None
+                ),
             )
         )
 
@@ -882,11 +896,10 @@ async def prepare_run(
         memory_on=memory is not None,
     )
 
-    # A run nobody is watching could be talked into scheduling more of them by
-    # something it reads.
-    can_schedule = global_configuration.scheduled_tasks_enabled and (
-        chat.scheduled_run_id is None or owner_replied(chat_messages)
-    )
+    # A run nobody is watching could be talked into scheduling more of them, or
+    # passing on settings, by something it reads.
+    owner_present = chat.scheduled_run_id is None or owner_replied(chat_messages)
+    can_schedule = global_configuration.scheduled_tasks_enabled and owner_present
     loaded_toolsets: set[str] = set()
 
     build_result = await _build_registry(
@@ -897,6 +910,7 @@ async def prepare_run(
         memory_enabled=memory is not None,
         local_folder=local_folder,
         can_schedule=can_schedule,
+        can_read_settings=owner_present,
     )
     if build_result.connector_handler is not None:
         loaded_toolsets.update(
@@ -992,6 +1006,7 @@ async def prepare_run(
         project_id=chat.project_id,
         scheduled=chat.scheduled_run_id is not None,
         can_schedule=can_schedule,
+        can_read_settings=owner_present,
     )
 
     intervention_tool_call_ids = {

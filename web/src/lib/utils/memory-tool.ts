@@ -6,6 +6,7 @@ export const DELETE_MEMORY_TOOL_NAME = 'delete_memory'
 
 const savedSchema = z.object({
     status: z.literal('saved'),
+    created: z.boolean(),
     memory: z.object({
         id: z.string(),
         scope: z.enum(['user', 'project']),
@@ -13,7 +14,7 @@ const savedSchema = z.object({
     }),
 })
 
-export type SavedMemory = z.infer<typeof savedSchema>['memory']
+export type SavedMemory = z.infer<typeof savedSchema>['memory'] & { created: boolean }
 
 /** The entry a finished `save_memory` call wrote, or null when its result names none. */
 export function savedMemory(message: ToolMessageContent): SavedMemory | null {
@@ -21,10 +22,25 @@ export function savedMemory(message: ToolMessageContent): SavedMemory | null {
     if (message.toolUse.name !== SAVE_MEMORY_TOOL_NAME || !text) return null
     try {
         const parsed = savedSchema.safeParse(JSON.parse(text))
-        return parsed.success ? parsed.data.memory : null
+        return parsed.success ? { ...parsed.data.memory, created: parsed.data.created } : null
     } catch {
         return null
     }
+}
+
+/** What a `save_memory` call asked to write, to tell whether the entry has changed since. */
+export function holdsSavedText(
+    message: ToolMessageContent,
+    entry: { subject: string; content: string },
+): boolean {
+    const input = z
+        .object({ subject: z.string(), content: z.string() })
+        .safeParse(message.toolUse.input)
+    return (
+        input.success &&
+        input.data.subject.trim() === entry.subject &&
+        input.data.content.trim() === entry.content
+    )
 }
 
 const deletedSchema = z.object({ status: z.literal('deleted') })

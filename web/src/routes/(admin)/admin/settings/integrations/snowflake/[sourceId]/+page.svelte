@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { connectorOAuthLinkClick } from '$lib/oauth/connect'
     import { enhance } from '$app/forms'
     import { untrack } from 'svelte'
     import { toast } from 'svelte-sonner'
@@ -10,11 +9,9 @@
         Section,
         SettingRow,
         SettingRows,
-        StatusBadge,
         UnsavedChangesGuard,
     } from '$lib/components/app'
     import SourcePauseRow from '$lib/components/sources/source-pause-row.svelte'
-    import { Button } from '$lib/components/ui/button'
     import { Input } from '$lib/components/ui/input'
     import { Switch } from '$lib/components/ui/switch'
     import type { PageProps } from './$types'
@@ -48,10 +45,6 @@
             schemasDenylist !== data.config.schemasDenylist.join(', ') ||
             includedObjectTypes !== data.config.includedObjectTypes.join(', ') ||
             mcpEndpointUrl !== data.config.mcpEndpointUrl,
-    )
-
-    const userReadOAuthUrl = $derived(
-        `/api/oauth/start?source_id=${encodeURIComponent(data.source.id)}&flow=user_read&return_to=${encodeURIComponent(`/admin/settings/integrations/snowflake/${data.source.id}`)}`,
     )
 </script>
 
@@ -87,12 +80,12 @@
 
         <Section
             title="Metadata indexing"
-            description="Only metadata is indexed. Warehouse rows and query results remain live-only.">
+            description="Omni indexes metadata only, not table rows.">
             <div class="space-y-4">
                 <Field
                     label="Snowflake account URL"
                     id="accountUrl"
-                    help="The account is fixed to the credentials and OAuth authorizations already bound to this source. Create a new source to connect another account.">
+                    help="To connect another account, create a new source.">
                     {#snippet children({ describedBy, invalid })}
                         <Input
                             id="accountUrl"
@@ -191,7 +184,7 @@
                         <InlineAlert
                             tone="warning"
                             title="Metadata credentials required"
-                            description="Turning on metadata sync requires organization Snowflake JWT credentials. Credential setup or rotation isn't available here. Create a new source with metadata credentials first." />
+                            description="To sync metadata, create a new source with metadata credentials." />
                     {/if}
                     <input type="hidden" name="warehouse" value={warehouse} />
                     <input type="hidden" name="role" value={role} />
@@ -258,47 +251,4 @@
                 mcpEndpointUrl = data.config.mcpEndpointUrl
             }} />
     </form>
-
-    {#if data.oauthApp}
-        <Section
-            title="MCP user OAuth"
-            description="OAuth client configuration is scoped to this Snowflake source. Client secrets are write-only and are never shown here.">
-            {#snippet action()}
-                {#if data.oauthApp?.state === 'ready'}
-                    <div class="flex flex-wrap items-center gap-2">
-                        <Button variant="outline" href={data.oauthApp.settingsHref}
-                            >Edit OAuth app</Button>
-                        <Button
-                            variant="outline"
-                            href={userReadOAuthUrl}
-                            onclick={(e: MouseEvent) =>
-                                connectorOAuthLinkClick(e, userReadOAuthUrl)}>
-                            {data.actionAuth.authorized
-                                ? 'Re-authorize Snowflake'
-                                : 'Authorize Snowflake'}
-                        </Button>
-                    </div>
-                {/if}
-            {/snippet}
-
-            <div class="space-y-3">
-                {#if data.actionAuth.authorized}
-                    <StatusBadge
-                        tone="neutral"
-                        label={`Authorized${
-                            data.actionAuth.principalEmail
-                                ? ` as ${data.actionAuth.principalEmail}`
-                                : ''
-                        }`} />
-                {:else}
-                    <StatusBadge tone="neutral" label="Not authorized for your account" />
-                {/if}
-                {#if data.actionAuth.grantedScopes.length}
-                    <p class="text-muted-foreground text-sm">
-                        Scopes: {data.actionAuth.grantedScopes.join(', ')}
-                    </p>
-                {/if}
-            </div>
-        </Section>
-    {/if}
 </div>

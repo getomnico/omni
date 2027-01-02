@@ -60,21 +60,13 @@ async function snowflakeSource(sourceId: string) {
 }
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-    const { user } = requireAdmin(locals)
+    requireAdmin(locals)
     const source = await snowflakeSource(params.sourceId)
     const config = objectConfig(source.config)
-    const [credentials, orgCredentials, userCredentials] = await Promise.all([
-        serviceCredentialsRepository.getByUserAndSource(source.id, user.id),
+    const [orgCredentials, userCredentials] = await Promise.all([
         serviceCredentialsRepository.getOrgCredsBySourceId(source.id),
         serviceCredentialsRepository.listUserCredentialsForSource(source.id),
     ])
-    const credentialConfig = objectConfig(credentials?.config)
-    const grantedScopes = Array.isArray(credentialConfig.granted_scopes)
-        ? credentialConfig.granted_scopes.filter(
-              (scope): scope is string => typeof scope === 'string',
-          )
-        : []
-
     return {
         source: { id: source.id, name: source.name, isActive: source.isActive },
         config: {
@@ -100,11 +92,6 @@ export const load: PageServerLoad = async ({ params, locals }) => {
                 typeof config.mcp_endpoint_url === 'string' ? config.mcp_endpoint_url : '',
             canChangeMcpEndpoint: !config.source_binding && userCredentials.length === 0,
             hasOrgJwtCredentials: orgCredentials?.authType === AuthType.JWT,
-        },
-        actionAuth: {
-            authorized: Boolean(credentials),
-            principalEmail: credentials?.principalEmail ?? null,
-            grantedScopes,
         },
     }
 }

@@ -8,6 +8,7 @@ import {
     sessionSignInMethod,
     type Session,
 } from '$lib/server/auth'
+import { revokeAllDesktopDevices } from '$lib/server/desktop'
 import { matchTotpCode, isTotpCodeFormat } from './totp'
 import {
     generateRecoveryCodes,
@@ -62,14 +63,16 @@ export async function sessionCanAddFactor(
 
 /**
  * Call after a factor is added. When it's the user's first, other sessions were opened without
- * a second step, so they're signed out.
+ * a second step, so they're signed out, and so are desktop devices, which would get new ones.
  */
 export async function afterFactorAdded(
     userId: string,
     session: Session,
     wasFirstFactor: boolean,
 ): Promise<void> {
-    if (wasFirstFactor) await invalidateOtherUserSessions(userId, session.id)
+    if (!wasFirstFactor) return
+    await invalidateOtherUserSessions(userId, session.id)
+    await revokeAllDesktopDevices(userId, session.deviceId)
 }
 
 async function hashRecoveryCode(code: string): Promise<string> {
@@ -150,6 +153,7 @@ export async function removePasskey(userId: string, passkeyId: string): Promise<
 export async function resetTwoFactor(userId: string): Promise<void> {
     await twoFactorRepository.deleteAllForUser(userId)
     await invalidateUserSessions(userId)
+    await revokeAllDesktopDevices(userId)
 }
 
 // The flag is read on every request from a local sign-in, so keep it briefly in memory.

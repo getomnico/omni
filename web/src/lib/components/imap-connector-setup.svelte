@@ -110,6 +110,32 @@
                 throw new Error(`Failed to save IMAP credentials: ${text}`)
             }
 
+            // A check that can't run keeps the source, which is already saved. The first
+            // sync reports the problem.
+            let rejection: string | null = null
+            try {
+                const checkResponse = await fetch(`/api/sources/${source.id}/action`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'validate_credentials', params: {} }),
+                })
+                if (checkResponse.ok) {
+                    const { result } = await checkResponse.json()
+                    if (result?.authenticated === false) {
+                        rejection =
+                            result.reason === 'login'
+                                ? 'The server did not accept this username or password.'
+                                : 'Omni could not connect. Check the server and port.'
+                    }
+                }
+            } catch (error) {
+                console.warn('Could not check the IMAP login:', error)
+            }
+            if (rejection) {
+                await fetch(`/api/sources/${source.id}`, { method: 'DELETE' })
+                throw new Error(rejection)
+            }
+
             toast.success('IMAP added')
             resetForm()
 
@@ -146,9 +172,10 @@
 
 <ConnectorSheet
     {open}
+    guide="imap"
     title="Add IMAP mailbox"
     logo={imapLogo}
-    description="Indexes email from any IMAP mailbox, such as Gmail, Outlook or Fastmail. Credentials are stored encrypted and never leave the server."
+    description="Sync email from an IMAP mailbox, for example Gmail or Fastmail. Outlook.com and Microsoft 365 do not work. Omni encrypts your password."
     submitLabel="Add source"
     submitting={isSubmitting}
     onSubmit={handleSubmit}
@@ -176,7 +203,7 @@
                         required />
                 {/snippet}
             </Field>
-            <Field label="Port" id="imap-port" help="Omni connects over TLS, usually on port 993.">
+            <Field label="Port" id="imap-port" help="Usually 993. Omni does not support STARTTLS.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-port"
@@ -207,7 +234,7 @@
             <Field
                 label="Password"
                 id="imap-pass"
-                help="Use an app-specific password if two-factor authentication is enabled on your account.">
+                help="With two-factor sign-in, use an app password.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-pass"
@@ -242,7 +269,7 @@
                 label="Never sync these folders"
                 id="imap-denylist"
                 optional
-                help="Comma-separated. The defaults cover common Trash and Spam folder names across Gmail, Outlook and other providers.">
+                help="Comma-separated.">
                 {#snippet children({ describedBy })}
                     <Input
                         id="imap-denylist"

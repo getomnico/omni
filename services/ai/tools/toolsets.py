@@ -6,7 +6,7 @@ costing tokens on every turn."""
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -19,6 +19,7 @@ from tools.memory_handler import DELETE_MEMORY, SEARCH_MEMORY, MemoryToolHandler
 from tools.people_handler import PeopleSearchHandler
 from tools.registry import ToolContext, ToolHandler, ToolResult
 from tools.scheduled_task_handler import ScheduledTaskToolHandler
+from tools.settings_handler import SettingsToolHandler
 
 if TYPE_CHECKING:
     from state import AppState
@@ -157,6 +158,41 @@ def scheduled_tasks_toolset(
             }
         ),
         handlers=[ScheduledTaskToolHandler(service, can_email=can_email)],
+    )
+
+
+SETTINGS_TOOLSET = "settings"
+
+
+def settings_toolset(
+    *, is_admin: bool, running_source_types: Collection[str] | None
+) -> Toolset:
+    return Toolset(
+        name=SETTINGS_TOOLSET,
+        summary=(
+            "Omni's own settings, and the sync history of connected apps: read them, "
+            "and find out why an app isn't syncing"
+        ),
+        keywords=frozenset(
+            {
+                "setting",
+                "configure",
+                "configuration",
+                "sync",
+                "syncing",
+                "synced",
+                "source",
+                "sources",
+                "connector",
+                "connection",
+                "connections",
+            }
+        ),
+        handlers=[
+            SettingsToolHandler(
+                is_admin=is_admin, running_source_types=running_source_types
+            )
+        ],
     )
 
 

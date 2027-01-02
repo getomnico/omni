@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A single entry from a WebDAV PROPFIND response.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub struct DavEntry {
     pub owner_display_name: Option<String>,
     /// Whether this file is marked as favorite.
     pub favorite: bool,
+    /// Whether this entry was shared with the account on its own (a mount point).
+    pub is_mount_root: bool,
 }
 
 impl DavEntry {
@@ -167,6 +169,19 @@ impl DavEntry {
     }
 }
 
+/// Files sent by a sync whose checkpoint may never count: a sync's documents are indexed
+/// even if it fails later. Kept in the source's connector state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingChanges {
+    pub sync_run_id: String,
+    pub file_keys: HashSet<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct SourceState {
+    pub pending: Option<PendingChanges>,
+}
+
 /// Connector state persisted across sync runs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NextcloudConnectorState {
@@ -177,6 +192,13 @@ pub struct NextcloudConnectorState {
     /// Map of file key → href. Nextcloud keeps a file's ETag when it is moved or renamed.
     #[serde(default)]
     pub paths: HashMap<String, String>,
+    /// Map of file key → the access last sent for it. `None` when a sync that didn't
+    /// count may have changed it.
+    #[serde(default)]
+    pub access: HashMap<String, Option<String>>,
+    /// The sync that wrote this state.
+    #[serde(default)]
+    pub sync_run_id: Option<String>,
 }
 
 impl NextcloudConnectorState {
@@ -212,6 +234,7 @@ mod tests {
             owner_id: Some("alice".to_string()),
             owner_display_name: Some("Alice Smith".to_string()),
             favorite: true,
+            is_mount_root: false,
         }
     }
 
