@@ -31,6 +31,17 @@ pub enum SdkError {
 }
 
 impl SdkError {
+    /// Whether the connector manager refused the request itself, so that sending it again won't help.
+    pub fn is_bad_request(&self) -> bool {
+        matches!(
+            self,
+            Self::Http {
+                status: StatusCode::BAD_REQUEST,
+                ..
+            }
+        )
+    }
+
     pub fn is_not_found(&self) -> bool {
         matches!(self, SdkError::Http { status, .. } if *status == StatusCode::NOT_FOUND)
     }

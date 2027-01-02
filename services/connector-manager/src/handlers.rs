@@ -4187,8 +4187,7 @@ pub async fn sdk_notify_webhook(
             SyncType::Incremental,
             TriggerType::Webhook,
         )
-        .await
-        .map_err(|e| ApiError::Internal(format!("Failed to trigger sync: {}", e)))?;
+        .await?;
 
     Ok(Json(SdkWebhookResponse { sync_run_id }))
 }

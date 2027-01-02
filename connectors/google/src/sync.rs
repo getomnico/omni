@@ -5541,7 +5541,7 @@ impl SyncManager {
                 }
             }
 
-            // Notify first, only remove on success
+            // Notify first, only remove once the connector manager has answered for good
             for (source_id, event_type, count) in expired {
                 info!(
                     "Debounce expired for source {} ({} buffered events), notifying connector-manager",
@@ -5559,6 +5559,10 @@ impl SyncManager {
                             "Connector-manager created sync run {} for debounced webhook (source: {})",
                             sync_run_id, source_id
                         );
+                    }
+                    Err(e) if e.is_bad_request() => {
+                        self.webhook_debounce.remove(&source_id);
+                        info!("Dropped webhook events of source {}: {}", source_id, e);
                     }
                     Err(e) => {
                         error!(

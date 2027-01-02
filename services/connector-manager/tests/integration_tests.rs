@@ -3313,6 +3313,9 @@ async fn personal_sources_of_a_deactivated_user_pause_until_the_user_is_back() {
         server
             .post("/sdk/sync/create")
             .json(&json!({"source_id": personal, "sync_type": "full"})),
+        server
+            .post("/sdk/webhook/notify")
+            .json(&json!({"source_id": personal, "event_type": "update"})),
     ] {
         let response = request.await;
         response.assert_status(StatusCode::BAD_REQUEST);
@@ -3330,6 +3333,96 @@ async fn personal_sources_of_a_deactivated_user_pause_until_the_user_is_back() {
     set_active(true).await.unwrap();
     scheduler.tick().await;
     assert_eq!(statuses(personal).await, vec!["running"]);
+}
+
+#[tokio::test]
+async fn realtime_syncs_wait_until_a_deactivated_user_is_back() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    let mut redis = fixture
+        .state
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .unwrap();
+    let key = "connector:manifest:filesystem";
+    let stored: String = redis.get(key).await.unwrap();
+    let mut manifest: ConnectorManifest = serde_json::from_str(&stored).unwrap();
+    manifest.sync_modes = vec![SyncType::Realtime];
+    let _: () = redis
+        .set_ex(key, serde_json::to_string(&manifest).unwrap(), 600)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE sources SET scope = 'user', source_type = 'local_files' WHERE id = $1")
+        .bind(TEST_SOURCE_ID)
+        .execute(pool)
+        .await
+        .unwrap();
+    let set_active = |active: bool| {
+        sqlx::query("UPDATE users SET is_active = $2 WHERE id = $1")
+            .bind(TEST_USER_ID)
+            .bind(active)
+            .execute(pool)
+    };
+    let realtime_runs = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM sync_runs WHERE source_id = $1 AND sync_type = 'realtime'",
+        )
+        .bind(TEST_SOURCE_ID)
+        .fetch_one(pool)
+    };
+    // A new one each time, because a refused start makes a scheduler wait before the next.
+    let tick = || async {
+        Scheduler::new(
+            pool.clone(),
+            fixture.state.redis_client.clone(),
+            fixture.state.config.clone(),
+            fixture.state.sync_manager.clone(),
+        )
+        .tick()
+        .await
+    };
+
+    set_active(false).await.unwrap();
+    tick().await;
+    assert_eq!(realtime_runs().await.unwrap(), 0);
+
+    set_active(true).await.unwrap();
+    tick().await;
+    assert_eq!(realtime_runs().await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn tool_discovery_leaves_out_the_sign_in_of_a_deactivated_user() {
+    let fixture = common::setup_test_fixture().await.unwrap();
+    let pool = fixture.state.db_pool.pool();
+    seed_user_oauth_credential(pool, TEST_SOURCE_ID).await;
+    let (provider, source_type): (String, String) = sqlx::query_as(
+        "SELECT c.provider, s.source_type FROM service_credentials c JOIN sources s ON s.id = c.source_id WHERE s.id = $1 AND c.auth_type = 'oauth'",
+    )
+    .bind(TEST_SOURCE_ID)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let repo = ServiceCredentialsRepo::new(pool.clone()).unwrap();
+    for active in [true, false] {
+        sqlx::query("UPDATE users SET is_active = $2 WHERE id = $1")
+            .bind(TEST_USER_ID)
+            .bind(active)
+            .execute(pool)
+            .await
+            .unwrap();
+        let for_source = repo
+            .find_any_user_oauth_for_source(TEST_SOURCE_ID, &provider)
+            .await
+            .unwrap();
+        let for_provider = repo
+            .find_any_user_oauth_for_provider(std::slice::from_ref(&source_type), &provider)
+            .await
+            .unwrap();
+        assert_eq!(for_source.is_some(), active);
+        assert_eq!(for_provider.is_some(), active);
+    }
 }
 
 #[tokio::test]
