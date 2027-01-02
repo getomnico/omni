@@ -302,7 +302,6 @@ fn test_deletion_detection() {
     assert_eq!(deleted[0], "20");
 }
 
-/// Full sync resets connector state.
 // ---------------------------------------------------------------------------
 // File extension filtering integration
 // ---------------------------------------------------------------------------

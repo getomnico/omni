@@ -218,7 +218,8 @@ async fn execute_sync(
 
         for key in &deleted_keys {
             if ctx.is_cancelled() {
-                break;
+                unsent_deletions.push(key.clone());
+                continue;
             }
             let doc_id = format!("nextcloud:{}:{}", ctx.source_id(), urlencoding::encode(key));
             let event = ConnectorEvent::DocumentDeleted {
@@ -285,6 +286,20 @@ async fn process_file_batch(
             scanned += 1;
             let key = entry.file_key();
 
+            // Checked before the etag skip, so that lowering the limit also removes
+            // files that were indexed earlier and haven't changed since.
+            let file_size = entry.content_length.or(entry.oc_size).unwrap_or(0);
+            if config.max_file_size > 0 && file_size > config.max_file_size {
+                warn!(
+                    "Skipping file '{}': size {} exceeds limit {}",
+                    entry.filename(),
+                    file_size,
+                    config.max_file_size
+                );
+                unsupported_keys.push(key);
+                continue;
+            }
+
             // Skip unchanged files (compare effective etag — real or synthetic).
             // Etags prefixed with "skipped:" were stored for unsupported-format files;
             // strip the prefix before comparing, and re-add to unsupported_keys so they
@@ -326,19 +341,6 @@ async fn process_file_batch(
                 .get(&key)
                 .map(|e| !e.starts_with("skipped:"))
                 .unwrap_or(false);
-
-            // Enforce file size limit
-            let file_size = entry.content_length.or(entry.oc_size).unwrap_or(0);
-            if config.max_file_size > 0 && file_size > config.max_file_size {
-                warn!(
-                    "Skipping file '{}': size {} exceeds limit {}",
-                    entry.filename(),
-                    file_size,
-                    config.max_file_size
-                );
-                unsupported_keys.push(key);
-                continue;
-            }
 
             let download_url = build_download_url(&config.server_url, &entry.href);
 

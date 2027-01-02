@@ -544,7 +544,7 @@ async fn file_over_the_size_limit_is_removed() {
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
     mount_notes_only(&server).await;
 
-    let prior = synced_notes("elsewhere");
+    let prior = synced_notes(&format!("{DAV_ROOT}/{}", NOTES.name));
     let (run_id, state) = sync_as(
         &fixture,
         &server,
