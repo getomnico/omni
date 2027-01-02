@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use common::{Fixture, MAX_EXTRACT_INPUT_BYTES};
 use omni_connector_sdk::SyncType;
@@ -167,6 +167,14 @@ fn event_for<'a>(events: &'a [JsonValue], document_id: &str) -> &'a JsonValue {
         .unwrap_or_else(|| panic!("no event for {document_id}"))
 }
 
+/// Lets Omni hold the document of a file that is no longer on the server.
+async fn hold_gone_document(fixture: &Fixture, source_id: &str) {
+    fixture
+        .hold_documents(source_id, &[doc_id(source_id, GONE_KEY)])
+        .await
+        .unwrap();
+}
+
 async fn sync_once(
     fixture: &Fixture,
     server: &MockServer,
@@ -247,6 +255,7 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
     let fixture = Fixture::new().await.unwrap();
     let server = MockServer::start().await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    hold_gone_document(&fixture, &source_id).await;
     fixture
         .test_env
         .mock_ai_server
@@ -312,6 +321,13 @@ async fn extraction_errors_are_retried_without_deleting_indexed_documents() {
         vec![NOTES.file_id, REPORT.file_id, MINUTES.file_id],
         "files that failed extraction stay known, so they are not reported as deleted",
     );
+
+    // What the indexer does with the removal.
+    sqlx::query("DELETE FROM documents WHERE source_id = $1")
+        .bind(&source_id)
+        .execute(fixture.pool())
+        .await
+        .unwrap();
 
     // Second sync: the report still cannot be extracted, the minutes now fit the limit.
     server.reset().await;
@@ -405,6 +421,13 @@ async fn mount_propfind(server: &MockServer, url: &str, depth: &str, response: R
 async fn assert_sync_fails_without_deleting(fixture: &Fixture, server: &MockServer) {
     mount_sharing(server).await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    fixture
+        .hold_documents(
+            &source_id,
+            &[NOTES.file_id, REPORT.file_id, GONE_KEY].map(|key| doc_id(&source_id, key)),
+        )
+        .await
+        .unwrap();
     let run_id = fixture
         .new_run(&source_id, SyncType::Incremental)
         .await
@@ -455,6 +478,7 @@ async fn unlistable_root_fails_the_sync() {
     let fixture = Fixture::new().await.unwrap();
     for failure in [
         ListingFailure::Status(503),
+        ListingFailure::Status(401),
         ListingFailure::Status(404),
         ListingFailure::Truncated,
         ListingFailure::NotWebDav,
@@ -533,6 +557,7 @@ async fn full_sync_rereads_files_and_removes_deleted_ones() {
     let fixture = Fixture::new().await.unwrap();
     let server = MockServer::start().await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    hold_gone_document(&fixture, &source_id).await;
     mount_notes_only(&server).await;
 
     let href = format!("{DAV_ROOT}/{}", NOTES.name);
@@ -600,6 +625,29 @@ async fn file_over_the_size_limit_is_removed() {
         ]
     );
     assert!(state.known_files.is_empty());
+}
+
+#[tokio::test]
+async fn documents_stay_when_the_account_shows_no_file() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_sharing(&server).await;
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[collection_entry(&format!("{DAV_ROOT}/"))]),
+    )
+    .await;
+    hold_gone_document(&fixture, &source_id).await;
+
+    let prior = synced_notes(&format!("{DAV_ROOT}/{}", NOTES.name));
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert!(fixture.events(&run_id).await.unwrap().is_empty());
+    assert_eq!(sorted_known_files(&state), vec![NOTES.file_id, GONE_KEY]);
+    assert!(state.etags.is_empty());
 }
 
 fn ocs(data: JsonValue) -> ResponseTemplate {
@@ -843,6 +891,7 @@ async fn changes_of_a_run_that_did_not_count_are_sent_again() {
     let fixture = Fixture::new().await.unwrap();
     let server = MockServer::start().await;
     let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    hold_gone_document(&fixture, &source_id).await;
     mount_team_files(&server).await;
 
     let (_, synced) = sync_once(&fixture, &server, &source_id, Default::default()).await;
@@ -850,6 +899,7 @@ async fn changes_of_a_run_that_did_not_count_are_sent_again() {
     let pending = PendingChanges {
         sync_run_id: "a run whose checkpoint didn't count".to_string(),
         file_keys: [PLAN.file_id.to_string(), GONE_KEY.to_string()].into(),
+        gone: HashSet::new(),
     };
     let (run_id, state) = run(
         &fixture,
@@ -1029,6 +1079,7 @@ async fn the_note_of_a_counted_run_is_cleared() {
     let pending = PendingChanges {
         sync_run_id: first_run,
         file_keys: [PLAN.file_id.to_string()].into(),
+        gone: HashSet::new(),
     };
     run(
         &fixture,
@@ -1121,5 +1172,224 @@ async fn a_document_indexed_without_access_is_removed_when_it_cannot_be_sent_aga
                 doc_id(&source_id, PLAN.file_id)
             ),
         ]
+    );
+}
+
+#[tokio::test]
+async fn documents_the_connector_has_no_record_of_are_removed() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_notes_only(&server).await;
+    // Such as those of an older release, or of a folder that is no longer synced.
+    let other = "nextcloud:an-older-id-format".to_string();
+    fixture
+        .hold_documents(
+            &source_id,
+            &[
+                doc_id(&source_id, NOTES.file_id),
+                doc_id(&source_id, GONE_KEY),
+                other.clone(),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, Default::default()).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            (
+                "document_created".to_string(),
+                doc_id(&source_id, NOTES.file_id)
+            ),
+            ("document_deleted".to_string(), doc_id(&source_id, GONE_KEY)),
+            ("document_deleted".to_string(), other),
+        ]
+    );
+    assert_eq!(sorted_known_files(&state), vec![NOTES.file_id]);
+}
+
+#[tokio::test]
+async fn a_file_whose_document_waited_for_removal_is_sent_again_when_it_is_back() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_notes_only(&server).await;
+    // So many that the second sync has to confirm them.
+    let keys: Vec<String> = (100..200).map(|key| key.to_string()).collect();
+    let mut held: Vec<String> = keys.iter().map(|key| doc_id(&source_id, key)).collect();
+    held.push(doc_id(&source_id, MINUTES.file_id));
+    fixture.hold_documents(&source_id, &held).await.unwrap();
+    let prior = NextcloudConnectorState {
+        etags: HashMap::from([(MINUTES.file_id.to_string(), MINUTES.etag.to_string())]),
+        known_files: keys
+            .iter()
+            .cloned()
+            .chain([MINUTES.file_id.to_string()])
+            .collect(),
+        access: sent_to_alice(&[MINUTES.file_id]),
+        ..Default::default()
+    };
+
+    let (first_run, first) = sync_once(&fixture, &server, &source_id, prior).await;
+    assert_eq!(
+        summarize(&fixture.events(&first_run).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, NOTES.file_id)
+        )]
+    );
+    assert_eq!(first.known_files.len(), 102);
+
+    // The minutes are back with the same ETag, but can't be downloaded.
+    server.reset().await;
+    mount_sharing(&server).await;
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[propfind_entry(&NOTES), propfind_entry(&MINUTES)]),
+    )
+    .await;
+    mount_download(&server, &NOTES, b"notes".to_vec()).await;
+    let (second_run, second) = sync_once(&fixture, &server, &source_id, first).await;
+    assert_eq!(
+        summarize(&fixture.events(&second_run).await.unwrap()),
+        vec![(
+            "document_deleted".to_string(),
+            doc_id(&source_id, MINUTES.file_id)
+        )]
+    );
+
+    mount_download(&server, &MINUTES, b"minutes".to_vec()).await;
+    let (third_run, _) = sync_once(&fixture, &server, &source_id, second).await;
+    assert_eq!(
+        summarize(&fixture.events(&third_run).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, MINUTES.file_id)
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_document_that_waited_for_removal_goes_when_its_file_is_back_without_shares() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    Mock::given(method("GET"))
+        .and(path(SHARES))
+        .and(query_param("path", "/team"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    fixture
+        .hold_documents(&source_id, &[doc_id(&source_id, PLAN.file_id)])
+        .await
+        .unwrap();
+    let key = PLAN.file_id.to_string();
+    let prior = NextcloudConnectorState {
+        known_files: vec![key.clone()],
+        access: HashMap::from([(key.clone(), None)]),
+        waiting: HashSet::from([key]),
+        ..Default::default()
+    };
+
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior).await;
+
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![
+            (
+                "document_created".to_string(),
+                doc_id(&source_id, NOTES.file_id)
+            ),
+            (
+                "document_deleted".to_string(),
+                doc_id(&source_id, PLAN.file_id)
+            ),
+        ]
+    );
+    assert!(state.waiting.is_empty());
+}
+
+#[tokio::test]
+async fn files_whose_documents_are_not_in_the_index_yet_wait_too() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    let keys: Vec<String> = (100..200).map(|key| key.to_string()).collect();
+    let prior = |keys: &[String]| NextcloudConnectorState {
+        known_files: keys.to_vec(),
+        ..Default::default()
+    };
+
+    // Many at once.
+    mount_notes_only(&server).await;
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior(&keys)).await;
+    assert_eq!(
+        summarize(&fixture.events(&run_id).await.unwrap()),
+        vec![(
+            "document_created".to_string(),
+            doc_id(&source_id, NOTES.file_id)
+        )]
+    );
+    assert_eq!(state.waiting.len(), keys.len());
+
+    // Everything.
+    server.reset().await;
+    mount_sharing(&server).await;
+    mount_propfind(
+        &server,
+        DAV_ROOT,
+        "infinity",
+        multistatus(&[collection_entry(&format!("{DAV_ROOT}/"))]),
+    )
+    .await;
+    let (run_id, state) = sync_once(&fixture, &server, &source_id, prior(&keys[..3])).await;
+    assert!(fixture.events(&run_id).await.unwrap().is_empty());
+    assert_eq!(state.waiting.len(), 3);
+}
+
+#[tokio::test]
+async fn a_file_missed_by_a_run_that_did_not_count_loses_its_document_when_back_without_shares() {
+    let fixture = Fixture::new().await.unwrap();
+    let server = MockServer::start().await;
+    let source_id = fixture.seed_source(&server.uri()).await.unwrap();
+    mount_team_files(&server).await;
+    Mock::given(method("GET"))
+        .and(path(SHARES))
+        .and(query_param("path", "/team"))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let key = PLAN.file_id.to_string();
+    let pending = PendingChanges {
+        sync_run_id: "a run whose checkpoint didn't count".to_string(),
+        file_keys: [key.clone()].into(),
+        gone: [key].into(),
+    };
+
+    let (run_id, _) = run(
+        &fixture,
+        &server,
+        &source_id,
+        Default::default(),
+        Some(pending),
+        SyncType::Incremental,
+        0,
+    )
+    .await;
+
+    assert!(
+        summarize(&fixture.events(&run_id).await.unwrap()).contains(&(
+            "document_deleted".to_string(),
+            doc_id(&source_id, PLAN.file_id)
+        ))
     );
 }

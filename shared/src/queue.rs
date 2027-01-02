@@ -1,8 +1,10 @@
 use crate::utils::generate_ulid;
 use anyhow::Result;
 use sqlx::{PgPool, Row};
+use std::collections::HashSet;
+use time::OffsetDateTime;
 
-use crate::models::{ConnectorEvent, ConnectorEventQueueItem, EventStatus, SyncType};
+use crate::models::{ConnectorEvent, ConnectorEventQueueItem, EventStatus, SyncRun, SyncType};
 
 const CONTENT_ID_LENGTH: i32 = 26;
 
@@ -86,6 +88,33 @@ impl EventQueue {
         .await?;
 
         Ok(ids)
+    }
+
+    /// Those of `document_ids` for which another sync run of the same source queued an event
+    /// since `since` that isn't in the index yet.
+    pub async fn documents_queued_by_other_runs(
+        &self,
+        run: &SyncRun,
+        since: OffsetDateTime,
+        document_ids: &[String],
+    ) -> Result<HashSet<String>> {
+        let ids: Vec<String> = sqlx::query_scalar(
+            r#"
+            SELECT DISTINCT payload->>'document_id'
+            FROM connector_events_queue
+            WHERE source_id = $1::bpchar AND sync_run_id <> $2::bpchar AND created_at >= $3
+              AND status IN ('pending', 'processing', 'failed')
+              AND payload->>'document_id' = ANY($4)
+            "#,
+        )
+        .bind(&run.source_id)
+        .bind(&run.id)
+        .bind(since)
+        .bind(document_ids)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(ids.into_iter().collect())
     }
 
     pub async fn dequeue_batch(&self, batch_size: i32) -> Result<Vec<ConnectorEventQueueItem>> {

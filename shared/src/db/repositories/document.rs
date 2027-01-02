@@ -353,6 +353,68 @@ impl DocumentRepository {
         Ok(documents)
     }
 
+    pub async fn count_by_source(&self, source_id: &str) -> Result<i64, DatabaseError> {
+        let count =
+            sqlx::query_scalar("SELECT count(*) FROM documents WHERE source_id = $1::bpchar")
+                .bind(source_id)
+                .fetch_one(&self.pool)
+                .await?;
+
+        Ok(count)
+    }
+
+    /// The ids of the source's documents that were last indexed before `before`, in order, after
+    /// the id `after`.
+    pub async fn list_external_ids_indexed_before(
+        &self,
+        source_id: &str,
+        before: OffsetDateTime,
+        after: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<String>, DatabaseError> {
+        let ids = sqlx::query_scalar(
+            r#"
+            SELECT external_id
+            FROM documents
+            WHERE source_id = $1::bpchar AND last_indexed_at < $2
+              AND external_id > COALESCE($3, '')
+            ORDER BY external_id
+            LIMIT $4
+            "#,
+        )
+        .bind(source_id)
+        .bind(before)
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(ids)
+    }
+
+    /// Those of `external_ids` that belong to the source and were last indexed before `before`.
+    pub async fn filter_external_ids_indexed_before(
+        &self,
+        source_id: &str,
+        before: OffsetDateTime,
+        external_ids: &[String],
+    ) -> Result<Vec<String>, DatabaseError> {
+        let ids = sqlx::query_scalar(
+            r#"
+            SELECT external_id
+            FROM documents
+            WHERE source_id = $1::bpchar AND last_indexed_at < $2 AND external_id = ANY($3)
+            "#,
+        )
+        .bind(source_id)
+        .bind(before)
+        .bind(external_ids)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(ids)
+    }
+
     pub async fn find_by_external_id(
         &self,
         source_id: &str,

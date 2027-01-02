@@ -45,6 +45,28 @@ impl SdkError {
 
 pub type SdkResult<T> = Result<T, SdkError>;
 
+#[derive(Debug, Deserialize)]
+pub struct DocumentIdsPage {
+    pub document_ids: Vec<String>,
+    /// Whether this was the last page.
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnseenDecision {
+    Remove,
+    /// Too many at once, or everything, so a later complete sync decides.
+    Wait,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnseenDecisionResponse {
+    pub decision: UnseenDecision,
+    /// Whether unseen documents stay for now.
+    pub waiting: bool,
+}
+
 /// Return the response if the status is 2xx, otherwise capture the body and
 /// return a typed `SdkError::Http`.
 async fn ensure_ok(response: Response, operation: &'static str) -> SdkResult<Response> {
@@ -565,6 +587,85 @@ impl SdkClient {
             .await?;
         ensure_ok(response, "heartbeat").await?;
         Ok(())
+    }
+
+    /// One page of the ids Omni holds for the sync's source, after the id `after`. Leaves out
+    /// documents indexed since the sync started. `None` if this Omni version is too old to know
+    /// the request.
+    pub async fn list_documents(
+        &self,
+        sync_run_id: &str,
+        after: Option<&str>,
+    ) -> SdkResult<Option<DocumentIdsPage>> {
+        let response = self
+            .client
+            .get(format!(
+                "{}/sdk/sync/{}/documents",
+                self.base_url, sync_run_id
+            ))
+            .query(&after.map(|id| [("after", id)]))
+            .send()
+            .await?;
+        match ensure_ok(response, "list_documents").await {
+            Ok(response) => Ok(Some(response.json().await?)),
+            // The connector manager's own 404, such as for an unknown sync, has a message.
+            Err(SdkError::Http { status, body, .. })
+                if status == StatusCode::NOT_FOUND && body.is_empty() =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Report documents of the source that the sync didn't see.
+    pub async fn add_unseen_documents(
+        &self,
+        sync_run_id: &str,
+        document_ids: &[String],
+    ) -> SdkResult<()> {
+        let response = self
+            .client
+            .post(format!("{}/sdk/sync/{}/unseen", self.base_url, sync_run_id))
+            .json(&serde_json::json!({ "document_ids": document_ids }))
+            .send()
+            .await?;
+        ensure_ok(response, "add_unseen_documents").await?;
+        Ok(())
+    }
+
+    /// Ask whether the reported documents can be removed.
+    pub async fn decide_unseen_documents(
+        &self,
+        sync_run_id: &str,
+        seen: usize,
+        unseen: usize,
+    ) -> SdkResult<UnseenDecisionResponse> {
+        let response = self
+            .client
+            .post(format!(
+                "{}/sdk/sync/{}/unseen/decide",
+                self.base_url, sync_run_id
+            ))
+            .json(&serde_json::json!({ "seen": seen, "unseen": unseen }))
+            .send()
+            .await?;
+        let response = ensure_ok(response, "decide_unseen_documents").await?;
+        Ok(response.json().await?)
+    }
+
+    /// Remove the next page of documents that the decision cleared.
+    pub async fn remove_unseen_documents(&self, sync_run_id: &str) -> SdkResult<DocumentIdsPage> {
+        let response = self
+            .client
+            .post(format!(
+                "{}/sdk/sync/{}/unseen/remove",
+                self.base_url, sync_run_id
+            ))
+            .send()
+            .await?;
+        let response = ensure_ok(response, "remove_unseen_documents").await?;
+        Ok(response.json().await?)
     }
 
     /// Increment scanned count and update heartbeat

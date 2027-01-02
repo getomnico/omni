@@ -49,6 +49,7 @@ pub async fn run_sync(
     // Changes sent by a sync whose checkpoint didn't count are unknown: send them again,
     // and remove the ones that are gone by now.
     let mut uncertain = HashSet::new();
+    let mut gone_before = HashSet::new();
     // Rewritten even when nothing is uncertain, so that the note of an earlier run isn't
     // taken for a failed one later.
     let noted_before = pending.is_some();
@@ -62,11 +63,14 @@ pub async fn run_sync(
             }
         }
         uncertain = pending.file_keys;
+        state.waiting.extend(pending.gone.iter().cloned());
+        gone_before = pending.gone;
     }
     state.sync_run_id = Some(sync_run_id.clone());
     let mut pending = PendingChanges {
         sync_run_id: sync_run_id.clone(),
         file_keys: uncertain,
+        gone: gone_before,
     };
     if noted_before {
         save_pending(&ctx, &pending).await?;
@@ -234,58 +238,90 @@ async fn execute_sync(
         }
     }
 
-    // Detect and emit deletions
+    // A cancelled scan may have missed files.
     if !ctx.is_cancelled() {
-        let known_set: HashSet<String> = state.known_files.iter().cloned().collect();
-        let deleted_keys: Vec<String> = known_set.difference(&current_keys).cloned().collect();
-        let mut unsent_deletions = Vec::new();
-        if !deleted_keys.is_empty() {
-            pending.file_keys.extend(deleted_keys.iter().cloned());
+        let known: HashSet<String> = state.known_files.iter().cloned().collect();
+        let gone: Vec<String> = known.difference(&current_keys).cloned().collect();
+        if !gone.is_empty() {
+            pending.file_keys.extend(gone.iter().cloned());
+            pending.gone = gone.iter().cloned().collect();
             save_pending(ctx, pending).await?;
         }
 
-        for key in &deleted_keys {
-            if ctx.is_cancelled() {
-                unsent_deletions.push(key.clone());
-                continue;
+        // Nothing known about them counts any more, also if the run fails from here on.
+        for key in &gone {
+            if !skipped_server_keys.contains(key) {
+                state.etags.remove(key);
             }
-            let doc_id = document_id(ctx.source_id(), key);
-            let event = ConnectorEvent::DocumentDeleted {
-                sync_run_id: ctx.sync_run_id().to_string(),
-                source_id: ctx.source_id().to_string(),
-                document_id: doc_id,
-            };
-            if let Err(e) = ctx.emit_event(event).await {
-                warn!("Failed to emit deletion event for {}: {}", key, e);
-                unsent_deletions.push(key.clone());
-            }
+            state.access.insert(key.clone(), None);
         }
 
-        // Remove stale etags. Keep etags for:
-        //   - indexed files (current_keys)
-        //   - unsupported-format files that still exist on the server (skipped_server_keys),
-        //     so their "skipped:{etag}" marker is not erased and the file is not
-        //     re-downloaded on every subsequent sync.
+        // Still in Nextcloud, but too large or without text now.
+        let (skipped, missing): (Vec<String>, Vec<String>) = gone
+            .into_iter()
+            .partition(|key| skipped_server_keys.contains(key));
+        let mut kept = delete_documents(ctx, &skipped).await;
+        ctx.mark_seen(
+            current_keys
+                .iter()
+                .chain(&skipped)
+                .map(|key| document_id(ctx.source_id(), key)),
+        );
+
+        let removal = ctx.remove_unseen().await?;
+        let removed: HashSet<String> = removal.removed.into_iter().collect();
+        let left: Vec<String> = missing
+            .into_iter()
+            .filter(|key| !removed.contains(&document_id(ctx.source_id(), key)))
+            .collect();
+        state.waiting.clear();
+        // What is left may come from an earlier sync and not be in the index yet, so Omni
+        // couldn't count it. Many at once wait until it can.
+        let found_nothing = current_keys.is_empty() && skipped.is_empty();
+        if removal.complete && !found_nothing && !is_large_drop(left.len(), known.len()) {
+            kept.extend(delete_documents(ctx, &left).await);
+        } else {
+            state.waiting = left.iter().cloned().collect();
+            kept.extend(left);
+        }
+
+        // Unsupported files that still exist keep their "skipped:" marker, so that they aren't
+        // downloaded again on every sync.
         state.etags.retain(|k, v| {
             current_keys.contains(k)
                 || (v.starts_with("skipped:") && skipped_server_keys.contains(k))
         });
-
-        state.access.retain(|k, _| current_keys.contains(k));
         state
             .paths
             .retain(|k, _| current_keys.contains(k) || skipped_server_keys.contains(k));
-
-        // Only update known_files when the scan completed in full. A cancelled
-        // paginated scan produces a partial current_keys (only directories visited
-        // so far), and persisting that would silently drop unvisited files from
-        // known_files. On the next complete sync, any of those files that were
-        // deleted from Nextcloud during the gap would never appear in deleted_keys
-        // and their documents would linger in the RAG index forever.
-        state.known_files = current_keys.into_iter().chain(unsent_deletions).collect();
+        state.known_files = current_keys.into_iter().chain(kept).collect();
+        let known: HashSet<&String> = state.known_files.iter().collect();
+        state.access.retain(|k, _| known.contains(k));
     }
 
     Ok((total_scanned, total_processed))
+}
+
+/// The limits Omni applies to the documents in its index.
+fn is_large_drop(missing: usize, known: usize) -> bool {
+    missing > 50 && missing * 100 > known * 20
+}
+
+/// Returns the keys for which that failed.
+async fn delete_documents(ctx: &SyncContext, keys: &[String]) -> Vec<String> {
+    let mut failed = Vec::new();
+    for key in keys {
+        let event = ConnectorEvent::DocumentDeleted {
+            sync_run_id: ctx.sync_run_id().to_string(),
+            source_id: ctx.source_id().to_string(),
+            document_id: document_id(ctx.source_id(), key),
+        };
+        if let Err(e) = ctx.emit_event(event).await {
+            warn!("Failed to emit deletion event for {}: {}", key, e);
+            failed.push(key.clone());
+        }
+    }
+    failed
 }
 
 /// Whether the file can get a document in this sync: it is within the size limit and isn't
@@ -455,6 +491,14 @@ async fn process_file_batch(
             // Without its access a file isn't sent: a new one stays unindexed and an indexed
             // one stays as it is, until a sync can read its shares.
             let Some(permissions) = permissions else {
+                // Its document only stayed because it was gone together with many others.
+                if state.waiting.contains(&key)
+                    && !delete_documents(ctx, std::slice::from_ref(&key))
+                        .await
+                        .is_empty()
+                {
+                    return Err(anyhow!("Failed to remove the document of {}", key));
+                }
                 continue;
             };
 

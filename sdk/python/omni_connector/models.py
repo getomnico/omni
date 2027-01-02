@@ -656,3 +656,20 @@ class SdkSourceSyncData(BaseModel):
     user_filter_mode: UserFilterMode = UserFilterMode.ALL
     user_whitelist: list[str] | None = None
     user_blacklist: list[str] | None = None
+
+
+class DocumentIdsPage(BaseModel):
+    document_ids: list[str]
+    done: bool
+
+
+class UnseenDecision(str, Enum):
+    REMOVE = "remove"
+    # Too many at once, or everything, so a later complete sync decides.
+    WAIT = "wait"
+
+
+class UnseenDecisionResponse(BaseModel):
+    decision: UnseenDecision
+    # Whether unseen documents stay for now.
+    waiting: bool

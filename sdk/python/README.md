@@ -92,6 +92,8 @@ The `SyncContext` object is passed to your `sync()` method and provides:
 - `ctx.emit(doc)` - Emit a new document
 - `ctx.emit_updated(doc)` - Emit a document update
 - `ctx.emit_deleted(external_id)` - Mark a document as deleted
+- `ctx.mark_seen(external_ids)` - Note documents that are in the app but that this sync doesn't emit
+- `ctx.remove_unseen()` - Remove documents that are no longer in the app, see below
 - `ctx.increment_scanned()` - Increment the scanned counter
 - `ctx.checkpoint` - Current sync checkpoint for resumability
 - `ctx.connector_state` - Durable source-level metadata outside the checkpoint
@@ -103,6 +105,39 @@ The `SyncContext` object is passed to your `sync()` method and provides:
 - `ctx.content_storage.save(content)` - Store content and get content_id
 - `ctx.content_storage.extract_and_store_content(data, mime_type, filename)` - Extract text from binary files (PDF, DOCX, etc.) and store, returns content_id
 - `ctx.content_storage.extract_text(data, mime_type, filename)` - Extract text from binary files without storing, returns text
+
+### Remove documents that are gone
+
+If the app tells you that an item was deleted, emit that, and it is removed at once. If it can't, call `remove_unseen()` at the end of a sync that listed everything. Omni then removes the source's documents that the sync didn't see.
+
+```python
+versions = {}  # only of items that are in the app now
+for item in await api.list_everything():
+    if item.version == known_versions.get(item.id):
+        ctx.mark_seen([item.id])  # unchanged, so not emitted
+    else:
+        await ctx.emit(to_document(item))
+    versions[item.id] = item.version
+
+await ctx.remove_unseen()
+await ctx.complete({"versions": versions})
+```
+
+Call it only if all of these are true:
+
+- The sync listed every item that the source covers. A sync that asked only for changes did not.
+- No listing failed or was cut short. If one did, fail the sync or skip the call. A refused sign-in or an expired token is a failure, not an empty listing.
+- Every item in the app was emitted or marked as seen. Also mark unchanged items and items you couldn't read.
+
+Forget every item that the sync didn't list, as the example does, also if its document stays for now. Otherwise the item looks unchanged when it comes back, and its document isn't sent again. Removals count even if the sync fails later, but its checkpoint doesn't. So before the call, note the items that are gone in the connector state, and send them again if the sync didn't finish.
+
+Some documents stay for now. `complete` in the result is false then.
+
+- Nothing is removed in a resumed, cancelled or realtime sync.
+- If more than 50 documents and more than 20% of the source are missing, or if the sync saw nothing at all, they stay. The next complete sync that starts at least 30 minutes later removes those that are still missing. If such an item comes back but its permissions can't be read, emit `document_deleted` for it.
+- A document that a live update just sent stays too. `complete` doesn't count it, so don't delete what is left yourself if your connector also gets live updates.
+
+On an Omni version that is too old for this, the call logs a warning and removes nothing.
 
 ## Connector Protocol (HTTP)
 

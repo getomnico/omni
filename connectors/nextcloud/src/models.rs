@@ -175,6 +175,9 @@ impl DavEntry {
 pub struct PendingChanges {
     pub sync_run_id: String,
     pub file_keys: HashSet<String>,
+    /// Those of them that the sync didn't find.
+    #[serde(default)]
+    pub gone: HashSet<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -196,6 +199,9 @@ pub struct NextcloudConnectorState {
     /// count may have changed it.
     #[serde(default)]
     pub access: HashMap<String, Option<String>>,
+    /// Keys of files that are gone but whose documents stay until a later sync confirms it.
+    #[serde(default)]
+    pub waiting: HashSet<String>,
     /// The sync that wrote this state.
     #[serde(default)]
     pub sync_run_id: Option<String>,

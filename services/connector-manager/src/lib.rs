@@ -12,6 +12,7 @@ pub mod scheduler;
 pub mod source_cleanup;
 pub mod sync_circuit_breaker;
 pub mod sync_manager;
+pub mod unseen_documents;
 
 use anyhow::Result as AnyhowResult;
 use axum::{
@@ -120,6 +121,22 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/sdk/sync/:id/updated",
             post(handlers::sdk_increment_updated),
+        )
+        .route(
+            "/sdk/sync/:id/documents",
+            get(unseen_documents::sdk_list_documents),
+        )
+        .route(
+            "/sdk/sync/:id/unseen",
+            post(unseen_documents::sdk_add_unseen),
+        )
+        .route(
+            "/sdk/sync/:id/unseen/decide",
+            post(unseen_documents::sdk_decide_unseen),
+        )
+        .route(
+            "/sdk/sync/:id/unseen/remove",
+            post(unseen_documents::sdk_remove_unseen),
         )
         .route("/sdk/source/:source_id", get(handlers::sdk_get_source))
         .route(

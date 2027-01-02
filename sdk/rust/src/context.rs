@@ -1,8 +1,28 @@
-use crate::client::SdkClient;
+use crate::client::{SdkClient, UnseenDecision};
 use anyhow::Result;
 use shared::models::{ConnectorEvent, PersonSyncRecord, SyncType};
-use std::sync::Arc;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tracing::warn;
+
+const UNSEEN_PAGE_SIZE: usize = 1_000;
+
+/// The ids of documents this sync dealt with.
+#[derive(Default)]
+struct HandledDocuments {
+    seen: HashSet<String>,
+    deleted: HashSet<String>,
+}
+
+/// What [`SyncContext::remove_unseen`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct UnseenRemoval {
+    pub removed: Vec<String>,
+    /// Whether nothing is waiting for a later sync. If false, documents of items that are gone
+    /// from the app can still be in Omni.
+    pub complete: bool,
+}
 
 #[derive(Clone)]
 pub struct SyncContext {
@@ -13,6 +33,7 @@ pub struct SyncContext {
     sync_mode: SyncType,
     is_resume: bool,
     cancelled: Arc<AtomicBool>,
+    documents: Arc<Mutex<HandledDocuments>>,
 }
 
 impl SyncContext {
@@ -52,6 +73,7 @@ impl SyncContext {
             sync_mode,
             is_resume,
             cancelled,
+            documents: Arc::default(),
         }
     }
 
@@ -92,10 +114,114 @@ impl SyncContext {
     /// If an auto-flush fails, the error is returned to the caller so the
     /// connector knows the event was not persisted before checkpointing.
     pub async fn emit_event(&self, event: ConnectorEvent) -> Result<()> {
+        match &event {
+            _ if !self.can_remove_unseen() => {}
+            ConnectorEvent::DocumentCreated { document_id, .. }
+            | ConnectorEvent::DocumentUpdated { document_id, .. } => {
+                self.mark_seen([document_id.as_str()]);
+            }
+            ConnectorEvent::DocumentDeleted { document_id, .. } => {
+                let mut documents = self.documents();
+                documents.seen.remove(document_id);
+                documents.deleted.insert(document_id.clone());
+            }
+            _ => {}
+        }
         self.sdk_client
             .emit_event(&self.sync_run_id, &self.source_id, event)
             .await?;
         Ok(())
+    }
+
+    /// Whether this sync can have listed everything on its own. Others don't need to remember
+    /// the documents they dealt with, and a realtime sync can run for weeks.
+    fn can_remove_unseen(&self) -> bool {
+        !self.is_resume && self.sync_mode != SyncType::Realtime
+    }
+
+    fn documents(&self) -> MutexGuard<'_, HandledDocuments> {
+        self.documents
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Note documents that are in the app but that this sync doesn't emit, such as unchanged
+    /// ones and ones it couldn't read. Only needed before [`Self::remove_unseen`]. Documents
+    /// emitted through this context count by themselves.
+    pub fn mark_seen<I>(&self, document_ids: I)
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        if self.can_remove_unseen() {
+            self.documents()
+                .seen
+                .extend(document_ids.into_iter().map(Into::into));
+        }
+    }
+
+    /// Remove the source's documents that this sync neither emitted nor marked as seen.
+    ///
+    /// Call it once, at the end of a sync that listed everything in the app. Don't call it
+    /// when any listing failed or was cut short, or when the sync only asked for changes.
+    ///
+    /// Nothing is removed in a resumed, cancelled or realtime sync. If very many documents are
+    /// gone, or all of them, they wait for a later sync to confirm it. So forget the version of
+    /// every item that is gone from the app, also of those whose documents stay for now. An Omni
+    /// version that is too old for this removes nothing.
+    pub async fn remove_unseen(&self) -> Result<UnseenRemoval> {
+        let mut result = UnseenRemoval::default();
+        if !self.can_remove_unseen() || self.is_cancelled() {
+            return Ok(result);
+        }
+        self.flush().await?;
+
+        let run = self.sync_run_id.as_str();
+        let mut unseen = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let Some(page) = self
+                .sdk_client
+                .list_documents(run, after.as_deref())
+                .await?
+            else {
+                warn!("This Omni version can't remove unseen documents, so they stay");
+                return Ok(result);
+            };
+            after = page.document_ids.last().cloned();
+            {
+                let documents = self.documents();
+                unseen.extend(
+                    page.document_ids.into_iter().filter(|id| {
+                        !documents.seen.contains(id) && !documents.deleted.contains(id)
+                    }),
+                );
+            }
+            if page.done {
+                break;
+            }
+        }
+        for page in unseen.chunks(UNSEEN_PAGE_SIZE) {
+            self.sdk_client.add_unseen_documents(run, page).await?;
+        }
+
+        let seen = self.documents().seen.len();
+        let response = self
+            .sdk_client
+            .decide_unseen_documents(run, seen, unseen.len())
+            .await?;
+        if response.decision != UnseenDecision::Remove {
+            return Ok(result);
+        }
+        while !self.is_cancelled() {
+            let page = self.sdk_client.remove_unseen_documents(run).await?;
+            result.removed.extend(page.document_ids);
+            if page.done {
+                result.complete = !response.waiting;
+                break;
+            }
+        }
+        Ok(result)
     }
 
     pub async fn emit_person_sync(&self, person: PersonSyncRecord) -> Result<()> {

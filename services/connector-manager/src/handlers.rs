@@ -3368,7 +3368,7 @@ use crate::models::{
     SdkStoreContentResponse, SdkUserEmailResponse, SdkWebhookNotification, SdkWebhookResponse,
 };
 
-async fn lock_and_validate_sdk_event_source(
+pub(crate) async fn lock_and_validate_sdk_event_source(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source_id: &str,
 ) -> Result<(), ApiError> {

@@ -601,3 +601,30 @@ export const SdkSourceSyncDataSchema = z.object({
   user_blacklist: z.array(z.string()).nullable().default(null),
 });
 export type SdkSourceSyncData = z.infer<typeof SdkSourceSyncDataSchema>;
+
+export const DocumentIdsPageSchema = z.object({
+  document_ids: z.array(z.string()),
+  done: z.boolean(),
+});
+export type DocumentIdsPage = z.infer<typeof DocumentIdsPageSchema>;
+
+/** `wait`: too many at once, or everything, so a later complete sync decides. */
+export const UnseenDecisionSchema = z.enum(['remove', 'wait']);
+export type UnseenDecision = z.infer<typeof UnseenDecisionSchema>;
+
+export const UnseenDecisionResponseSchema = z.object({
+  decision: UnseenDecisionSchema,
+  /** Whether unseen documents stay for now. */
+  waiting: z.boolean(),
+});
+export type UnseenDecisionResponse = z.infer<typeof UnseenDecisionResponseSchema>;
+
+/** What `SyncContext.removeUnseen()` did. */
+export interface UnseenRemoval {
+  removed: string[];
+  /**
+   * Whether nothing is waiting for a later sync. If false, documents of items that
+   * are gone from the app can still be in Omni.
+   */
+  complete: boolean;
+}
