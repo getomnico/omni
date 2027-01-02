@@ -95,6 +95,16 @@ class HubSpotConnector(Connector):
             supports_org_oauth=False,
         )
 
+    async def bootstrap_mcp(self, credentials: dict[str, Any]) -> None:
+        # Syncs pass the service key, which the MCP server refuses.
+        if (
+            credentials.get("credentials", credentials)
+            .get("access_token", "")
+            .startswith("pat-")
+        ):
+            return
+        await super().bootstrap_mcp(credentials)
+
     def prepare_mcp_headers(self, credentials: dict[str, Any]) -> dict[str, str]:
         token = credentials.get("credentials", credentials).get("access_token")
         # The sync's service key can't be used with the MCP server, and must
