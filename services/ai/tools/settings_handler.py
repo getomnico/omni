@@ -227,13 +227,15 @@ class SettingsToolHandler:
         if source is None:
             return _text("There is no such source.", is_error=True)
         zone = resolve_zone(context.user_configuration)
-        runs = await syncs.recent_runs(source.id, _MAX_RUNS)
+        runs = await syncs.recent_runs(source.id, history.limit)
         problems = await syncs.indexing_problems(source.id, _MAX_INDEXING_PROBLEMS)
         return _json(
             {
                 "source": self._describe_source(source, zone),
-                "failed_or_cancelled_in_a_row": _failures_in_a_row(runs),
-                "runs": [_describe_run(run, zone) for run in runs[: history.limit]],
+                "failed_or_cancelled_in_a_row": await syncs.failures_in_a_row(
+                    source.id
+                ),
+                "runs": [_describe_run(run, zone) for run in runs],
                 "items_waiting": await syncs.items_waiting(source.id),
                 "indexing_problems": [
                     {
@@ -321,20 +323,6 @@ async def _workspace() -> dict[str, object]:
         "document_conversion": organization.docling_enabled,
         "document_conversion_quality": organization.docling_quality_preset.value,
     }
-
-
-def _failures_in_a_row(runs: list[SyncRun]) -> int:
-    """Counts the runs that hold back automatic syncs, like connector-manager's
-    `current_unsuccessful_streak`: runs the user started don't count."""
-    failures = 0
-    for run in runs:
-        if run.sync_type == "realtime" or run.status == "running":
-            continue
-        if run.status == "completed":
-            break
-        if run.trigger_type != "manual":
-            failures += 1
-    return failures
 
 
 def _describe_run(run: SyncRun, zone: ZoneInfo) -> dict[str, object]:

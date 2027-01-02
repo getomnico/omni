@@ -56,13 +56,14 @@ async def add_run(
     *,
     trigger: str = "scheduled",
     error: str | None = None,
+    sync_type: str = "incremental",
 ) -> None:
     await db_pool.execute(
         """
         INSERT INTO sync_runs
             (id, source_id, sync_type, trigger_type, status, started_at, completed_at,
              documents_scanned, error_message)
-        VALUES ($1, $2, 'incremental', $3, $4, $5, $6, 7, $7)
+        VALUES ($1, $2, $8, $3, $4, $5, $6, 7, $7)
         """,
         str(ULID()),
         source_id,
@@ -71,6 +72,7 @@ async def add_run(
         started,
         None if status == "running" else started + timedelta(minutes=3),
         error,
+        sync_type,
     )
 
 
@@ -158,6 +160,23 @@ async def test_history_shows_why_a_source_is_behind(db_pool, user_id):
         False,
     )
     assert history["page"] == ("https://omni.example.com/admin/settings/integrations")
+
+
+async def test_every_failure_since_the_last_success_counts(db_pool, user_id):
+    source = await add_source(db_pool, user_id)
+    await add_run(db_pool, source, "failed", NOON - timedelta(hours=1))
+    await add_run(db_pool, source, "completed", NOON)
+    for hours in range(1, 41):
+        started = NOON + timedelta(hours=hours)
+        await add_run(db_pool, source, "failed", started)
+        await add_run(db_pool, source, "cancelled", started, sync_type="realtime")
+
+    history = answer(
+        await call("get_sync_history", {"source_id": source}, user_id, is_admin=True)
+    )
+
+    assert history["failed_or_cancelled_in_a_row"] == 40
+    assert len(history["runs"]) == 10
 
 
 async def test_users_only_reach_their_own_sources(db_pool, user_id):

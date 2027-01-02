@@ -126,6 +126,27 @@ class SourceSyncsRepository:
         )
         return [SyncRun(**dict(row)) for row in rows]
 
+    async def failures_in_a_row(self, source_id: str) -> int:
+        """Counts the runs that hold back automatic syncs, like connector-manager's
+        `current_unsuccessful_streak`: runs the user started don't count."""
+        pool = await self._get_pool()
+        return await pool.fetchval(
+            """
+            SELECT COUNT(*) FROM sync_runs
+            WHERE source_id = $1 AND sync_type <> 'realtime'
+              AND status IN ('failed', 'cancelled') AND trigger_type <> 'manual'
+              AND started_at > COALESCE(
+                  (
+                      SELECT MAX(started_at) FROM sync_runs
+                      WHERE source_id = $1 AND sync_type <> 'realtime'
+                        AND status = 'completed'
+                  ),
+                  '-infinity'
+              )
+            """,
+            source_id,
+        )
+
     async def items_waiting(self, source_id: str) -> int:
         """How many synced items are still to be added to the search index."""
         pool = await self._get_pool()
