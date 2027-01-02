@@ -80,7 +80,9 @@ class HubSpotConnector(Connector):
         )
 
     def mcp_authentication_error(self, message: str) -> bool:
-        return "401" in message or "unauthorized" in message.lower()
+        # A match deletes the user's sign-in, and tool errors quote record IDs, so
+        # only the HTTP status line counts.
+        return "401 unauthorized" in message.lower()
 
     def oauth_config(self) -> OAuthManifestConfig:
         # The admin creates an MCP connector in HubSpot and enters its client
@@ -211,8 +213,8 @@ class HubSpotConnector(Connector):
         except ForbiddenError as e:
             raise HubSpotError(
                 "Can't read the HubSpot owners and users, who decide who can find a "
-                "record. The access token needs the scopes crm.objects.owners.read "
-                f"and crm.objects.users.read. {e}"
+                "record. The service key needs the scopes crm.objects.owners.read, "
+                f"crm.objects.users.read and settings.users.read. {e}"
             ) from e
         if not access.super_admin_emails:
             raise HubSpotError("HubSpot returned no active super admins")
