@@ -13,10 +13,13 @@ use axum::{
 };
 use common::SearcherTestFixture;
 use futures_util::future::try_join_all;
+use omni_searcher::{models::SuggestedQuestionsResponse, suggested_questions::REDIS_CACHE_KEY};
+use redis::AsyncCommands;
 use serde_json::{Value, json};
 use shared::db::repositories::GroupRepository;
 use shared::test_environment::generate_test_embedding;
 use shared::{ContentStorage, DocumentRepository};
+use tokio::time::{Duration, sleep, timeout};
 use tower::ServiceExt;
 use ulid::Ulid;
 
@@ -225,6 +228,21 @@ impl Orchard {
         Ok(serde_json::from_value(
             body["attributes"]["status"].clone(),
         )?)
+    }
+
+    /// The suggested questions by the name of their document.
+    async fn suggested_questions(&self, email: &str) -> Result<BTreeMap<&'static str, String>> {
+        let body = json!({"user_id": self.user_ids[email]});
+        let (status, text) = self
+            .request(Method::POST, "/suggested-questions", Some(body))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{email}: {text}");
+        let response: SuggestedQuestionsResponse = serde_json::from_str(&text)?;
+        Ok(response
+            .questions
+            .into_iter()
+            .map(|question| (self.names[&question.document_id], question.question))
+            .collect())
     }
 
     async fn open(&self, email: &str, id: &str, extra: Value) -> Result<(StatusCode, String)> {
@@ -449,6 +467,157 @@ async fn group_changes_apply_to_the_next_request_when_postgres_checks() -> Resul
 #[tokio::test]
 async fn group_changes_apply_to_the_next_request_when_the_queries_check() -> Result<()> {
     check_group_changes(false).await
+}
+
+/// A repeated search doesn't bring back documents that were changed or removed since.
+async fn check_repeated_searches(checked_by_postgres: bool) -> Result<()> {
+    let orchard = Orchard::new(checked_by_postgres).await?;
+    let pool = orchard.fixture.test_env.db_pool.pool();
+    let mut expected = orchard.readable_by(ANN);
+    assert_eq!(orchard.found_everywhere(ANN).await?, expected);
+
+    // Nothing found earlier has changed, so the saved results are still used.
+    sqlx::query(
+        "UPDATE documents SET permissions = '{\"public\": true}' WHERE external_id = 'nobody'",
+    )
+    .execute(pool)
+    .await?;
+    let body = json!({"query": "orchard harvest notes", "mode": "fulltext"});
+    let saved = orchard.search(ANN, body.clone()).await?;
+    assert_eq!(orchard.names_in(&saved["results"]), expected);
+    sqlx::query("UPDATE documents SET permissions = '{}' WHERE external_id = 'nobody'")
+        .execute(pool)
+        .await?;
+
+    for (name, change) in [
+        (
+            "annonly",
+            "UPDATE documents SET permissions = '{\"users\": []}' WHERE external_id = 'annonly'",
+        ),
+        (
+            "everyone",
+            "DELETE FROM documents WHERE external_id = 'everyone'",
+        ),
+    ] {
+        sqlx::query(change).execute(pool).await?;
+        expected.remove(name);
+        for mode in ["fulltext", "semantic", "hybrid"] {
+            let body = json!({"query": "orchard harvest notes", "mode": mode});
+            let found = orchard.search(ANN, body).await?;
+            assert_eq!(
+                orchard.names_in(&found["results"]),
+                expected,
+                "{mode}, {name}"
+            );
+            assert_eq!(
+                found["total_count"],
+                json!(expected.len()),
+                "{mode}, {name}"
+            );
+        }
+    }
+
+    sqlx::query("UPDATE sources SET is_deleted = TRUE WHERE id = $1")
+        .bind(SOURCE_ID)
+        .execute(pool)
+        .await?;
+    let found = orchard.search(ANN, body).await?;
+    assert_eq!(orchard.names_in(&found["results"]), BTreeSet::new());
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_searches_stay_current_when_postgres_checks() -> Result<()> {
+    check_repeated_searches(true).await
+}
+
+#[tokio::test]
+async fn repeated_searches_stay_current_when_the_queries_check() -> Result<()> {
+    check_repeated_searches(false).await
+}
+
+/// Saved questions are only suggested while the user can find the document they came from, and new
+/// ones are made when too few are left.
+async fn check_saved_questions(checked_by_postgres: bool) -> Result<()> {
+    let orchard = Orchard::new(checked_by_postgres).await?;
+    let test_env = &orchard.fixture.test_env;
+    let pool = test_env.db_pool.pool();
+    let prompts = &test_env.mock_ai_server.prompt_requests;
+    let mut expected: BTreeMap<_, _> = orchard
+        .readable_by(ANN)
+        .into_iter()
+        .map(|name| (name, format!("What is {name}?")))
+        .collect();
+    let saved: Vec<Value> = orchard
+        .names
+        .iter()
+        .filter_map(|(id, name)| {
+            let question = expected.get(name)?;
+            Some(json!({"question": question, "document_id": id}))
+        })
+        .collect();
+    test_env
+        .redis_client
+        .get_multiplexed_async_connection()
+        .await?
+        .set_ex::<_, _, ()>(
+            format!("{REDIS_CACHE_KEY}:{ANN}"),
+            json!({"questions": saved}).to_string(),
+            600,
+        )
+        .await?;
+    assert_eq!(orchard.suggested_questions(ANN).await?, expected);
+
+    sqlx::query(
+        "UPDATE documents SET permissions = '{\"users\": []}' WHERE external_id = 'annonly'",
+    )
+    .execute(pool)
+    .await?;
+    expected.remove("annonly");
+    assert_eq!(orchard.suggested_questions(ANN).await?, expected);
+    assert!(prompts.lock().unwrap().is_empty(), "three are enough");
+
+    sqlx::query("DELETE FROM group_memberships WHERE member_email = $1")
+        .bind(ANN)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM documents WHERE external_id = 'everyone'")
+        .execute(pool)
+        .await?;
+    expected.remove("anngroup");
+    expected.remove("everyone");
+    assert_eq!(orchard.suggested_questions(ANN).await?, expected);
+
+    let new = BTreeMap::from([("domainwide", "Mock AI response?".to_string())]);
+    timeout(Duration::from_secs(10), async {
+        while orchard.suggested_questions(ANN).await? != new {
+            sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+
+    sqlx::query("UPDATE sources SET is_deleted = TRUE WHERE id = $1")
+        .bind(SOURCE_ID)
+        .execute(pool)
+        .await?;
+    assert!(orchard.suggested_questions(ANN).await?.is_empty());
+    let for_new_questions = DocumentRepository::new(pool)
+        .fetch_random_documents(ANN, 50, &[], &[])
+        .await?;
+    assert!(for_new_questions.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn saved_questions_stay_current_when_postgres_checks() -> Result<()> {
+    check_saved_questions(true).await
+}
+
+#[tokio::test]
+async fn saved_questions_stay_current_when_the_queries_check() -> Result<()> {
+    check_saved_questions(false).await
 }
 
 /// Requests of different people share database connections, so nothing of one person's access may
