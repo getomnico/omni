@@ -57,11 +57,6 @@
                 throw new Error('Failed to create ClickUp service credentials')
             }
 
-            const validateResponse = await fetch(`/api/sources/${source.id}/action`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'validate_credentials', params: {} }),
-            })
             // A check that can't run keeps the source, which is already saved. The first sync
             // reports the problem.
             let rejected = false
