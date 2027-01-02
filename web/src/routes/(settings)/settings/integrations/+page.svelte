@@ -18,6 +18,7 @@
     import googleLogo from '$lib/images/icons/google.svg'
     import { Globe, HardDrive, Mail, MoreHorizontal, Plug } from '@lucide/svelte'
     import type { Component } from 'svelte'
+    import OAuthAppPrompt from '$lib/components/oauth-integrations/oauth-app-prompt.svelte'
     import GoogleOAuthSetup from '$lib/components/google-oauth-setup.svelte'
     import WindshiftConnectorSetup from '$lib/components/windshift-connector-setup.svelte'
     import GoogleDriveFolderSelector from '$lib/components/google-drive-folder-selector.svelte'
@@ -415,26 +416,19 @@
                         </ListRow>
                     {/each}
                 </List>
-            {:else}
+            {:else if data.missingOAuthApps.length === 0}
                 <div class="border-border border-y">
                     <EmptyState
                         size="inline"
                         title="No apps to connect"
-                        description={data.user.role === 'admin'
-                            ? 'Add an OAuth app so people can connect their own accounts.'
-                            : 'Ask an admin to set this up.'}>
-                        {#snippet action()}
-                            {#if data.user.role === 'admin'}
-                                <Button
-                                    variant="link"
-                                    href="/admin/settings/integrations?tab=oauth">
-                                    Add OAuth app
-                                </Button>
-                            {/if}
-                        {/snippet}
-                    </EmptyState>
+                        description="There are no more apps that you can connect yourself." />
                 </div>
             {/if}
+            {#each data.missingOAuthApps as app, index (index)}
+                <div class="mt-4 first:mt-0">
+                    <OAuthAppPrompt status={app} isAdmin={data.user.role === 'admin'} />
+                </div>
+            {/each}
         </Section>
 
         {#if data.providedByOrg.length > 0}

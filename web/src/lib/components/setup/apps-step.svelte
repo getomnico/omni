@@ -147,7 +147,7 @@
 <OrgConnectorSetup
     active={activeSetup}
     googleDwdEnabled={step.googleDwdEnabled}
-    googleAdsOAuthConfigured={step.googleAdsOAuthConfigured}
+    googleAdsOAuthApp={step.googleAdsOAuthApp}
     oauthRedirectUri={step.oauthRedirectUri}
     onSuccess={setupDone}
     onCancel={() => (activeSetup = null)} />

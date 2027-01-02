@@ -257,12 +257,6 @@
                     source org to bind this source to the correct Salesforce organization.
                 {/if}
             </p>
-            {#if authMode !== 'no-sync'}
-                <p class="text-muted-foreground text-sm">
-                    Per-user native actions require an External Client App. Configure it after
-                    adding the source, under Integrations, OAuth apps.
-                </p>
-            {/if}
         </div>
     </Section>
     <Section title="2. Paste credentials">

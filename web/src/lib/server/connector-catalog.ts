@@ -35,10 +35,11 @@ const BASE_URL_PLACEHOLDER = '{base_url}'
 /// use `fetchConnectorCatalog`, so hiding a connector never breaks a source
 /// that already uses it.
 export async function listOfferedConnectors(): Promise<ConnectorCatalogEntry[]> {
-    const hidden = new Set(getConfig().connectors.hidden)
-    return (await fetchConnectorCatalog()).filter(
-        (entry) => !hidden.has(entry.manifest.connector_id),
-    )
+    return (await fetchConnectorCatalog()).filter(isOfferedConnector)
+}
+
+export function isOfferedConnector(entry: ConnectorCatalogEntry): boolean {
+    return !getConfig().connectors.hidden.includes(entry.manifest.connector_id)
 }
 
 interface ConnectorCatalogResponse {
