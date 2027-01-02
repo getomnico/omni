@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient } from 'redis'
 import { createHash } from 'crypto'
+import { eq } from 'drizzle-orm'
 import { isHttpError, isRedirect, type RequestEvent } from '@sveltejs/kit'
 import { ulid } from 'ulid'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
@@ -14,6 +15,15 @@ import {
 import * as schema from '../db/schema'
 
 let redis: ReturnType<typeof createClient>
+
+const { oauthConfig } = vi.hoisted(() => ({
+    oauthConfig: {
+        provider: 'google',
+        credential_provider: undefined as string | undefined,
+        supports_org_oauth: true,
+        scopes: { google_drive: { read: ['read'], write: ['read', 'write'] } },
+    },
+}))
 
 vi.hoisted(() => {
     process.env.ENCRYPTION_KEY ??= 'test-encryption-key-that-is-long-enough-for-aes-256'
@@ -59,7 +69,7 @@ vi.mock('$lib/server/oauth/connectorOAuth', async (importOriginal) => {
     }
     return {
         ...actual,
-        getOAuthConfigForSource: async () => ({ provider: 'google', supports_org_oauth: true }),
+        getOAuthConfigForSource: async () => oauthConfig,
         isProviderConfigured: async () => true,
         generateAuthUrlForUserRead: (args: Parameters<typeof authorize>[1]) =>
             authorize('user_read', args),
@@ -75,7 +85,7 @@ vi.mock('$lib/server/oauth/connectorOAuth', async (importOriginal) => {
                 tokens: { access_token: 'access', token_type: 'Bearer', scope: 'read' },
                 state,
                 principalEmail: 'person@provider.example',
-                config: { provider: 'google' },
+                config: oauthConfig,
                 clientCreds: {},
                 userinfo: null,
             }
@@ -367,6 +377,97 @@ describe('browser OAuth flow', () => {
         expect(isRedirect(done) && done.location).toBe(
             `/oauth/done?ok=true&sourceId=${aliceSource}`,
         )
+    })
+
+    it('asks for write scopes when the connector names no read scopes', async () => {
+        const declared = oauthConfig.scopes.google_drive
+        oauthConfig.scopes.google_drive = { read: [], write: ['write'] }
+        try {
+            const started = await thrown(() =>
+                startRoute.GET(
+                    makeEvent({
+                        url: `/api/oauth/start?source_id=${aliceSource}`,
+                        user: alice,
+                    }) as never,
+                ),
+            )
+            if (!isRedirect(started)) throw started
+            const state = new URL(started.location).searchParams.get('state')!
+            await callback({ code: 'code', state }, new CookieJar(), alice)
+        } finally {
+            oauthConfig.scopes.google_drive = declared
+        }
+        const [credential] = await db
+            .select()
+            .from(schema.serviceCredentials)
+            .where(eq(schema.serviceCredentials.sourceId, aliceSource))
+        expect(credential.config).toMatchObject({ access: 'write' })
+    })
+
+    it('accepts an approval for the provider that is saved with the sign-in', async () => {
+        const chatId = ulid()
+        const approvalId = ulid()
+        await db.insert(schema.chats).values({ id: chatId, userId: alice.id })
+        await db.insert(schema.toolApprovals).values({
+            id: approvalId,
+            chatId,
+            userId: alice.id,
+            toolName: 'acme__change',
+            toolInput: {},
+            approvalType: 'oauth',
+            sourceId: aliceSource,
+            sourceType: 'google_drive',
+            provider: 'remote_mcp',
+        })
+        const start = () =>
+            thrown(() =>
+                startRoute.GET(
+                    makeEvent({
+                        url: `/api/oauth/start?source_id=${aliceSource}&approval_id=${approvalId}&chat_id=${chatId}`,
+                        user: alice,
+                    }) as never,
+                ),
+            )
+
+        expect(isHttpError(await start(), 400)).toBe(true)
+        oauthConfig.credential_provider = 'remote_mcp'
+        try {
+            expect(isRedirect(await start())).toBe(true)
+        } finally {
+            oauthConfig.credential_provider = undefined
+        }
+    })
+
+    it.each([
+        ['the write tools are on', { read_only: false }, {}, 'write'],
+        ['the write tools are off', { read_only: true }, {}, 'read'],
+        ['nobody turned the write tools on', {}, {}, 'read'],
+        ['the address asks to write with the write tools off', {}, { flow: 'user_write' }, 'read'],
+        ['the address names an access', {}, { access: 'write' }, 'read'],
+        [
+            'the address asks to read with the write tools on',
+            { read_only: false },
+            { flow: 'user_read', access: 'write' },
+            'read',
+        ],
+    ])('saves the access it asked for when %s', async (_, config, params, access) => {
+        await db.update(schema.sources).set({ config }).where(eq(schema.sources.id, aliceSource))
+        const query = new URLSearchParams({ source_id: aliceSource, ...params } as Record<
+            string,
+            string
+        >)
+        const started = await thrown(() =>
+            startRoute.GET(makeEvent({ url: `/api/oauth/start?${query}`, user: alice }) as never),
+        )
+        if (!isRedirect(started)) throw started
+        const state = new URL(started.location).searchParams.get('state')!
+
+        await callback({ code: 'code', state, flow: 'user_write' }, new CookieJar(), alice)
+        const [credential] = await db
+            .select()
+            .from(schema.serviceCredentials)
+            .where(eq(schema.serviceCredentials.sourceId, aliceSource))
+        expect(credential.config).toEqual({ access, granted_scopes: ['read'] })
     })
 
     it("still refuses another user's source", async () => {

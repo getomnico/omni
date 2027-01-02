@@ -108,6 +108,8 @@ export const POST: RequestHandler = async (event) => {
     }
 
     const ownerUserId = source.scope === 'user' ? source.createdBy : null
+    // Only a sign-in says what a user allowed.
+    const { access: _access, ...userConfig } = (config ?? {}) as Record<string, unknown>
     const replaced = ownerUserId
         ? await serviceCredentialsRepository.getByUserAndSource(sourceId, ownerUserId)
         : await serviceCredentialsRepository.getOrgCredsBySourceId(sourceId)
@@ -124,7 +126,7 @@ export const POST: RequestHandler = async (event) => {
                       authType,
                       principalEmail: principalEmail || null,
                       credentials,
-                      config: config || {},
+                      config: userConfig,
                   })
                 : await db.transaction(async (tx) => {
                       if (orgSourceBinding && Object.keys(orgSourceBinding).length > 0) {

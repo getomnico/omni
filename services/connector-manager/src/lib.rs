@@ -1,3 +1,4 @@
+pub mod action_scopes;
 pub mod catalog;
 pub mod config;
 pub mod connector_auth;

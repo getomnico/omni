@@ -482,7 +482,7 @@ class ConnectorToolHandler:
         async with pool.acquire() as conn:
             user_credential = await conn.fetchrow(
                 """
-                SELECT id, provider, config
+                SELECT id, provider, auth_type, config
                 FROM service_credentials
                 WHERE source_id = $1 AND user_id = $2
                 LIMIT 1
@@ -491,13 +491,12 @@ class ConnectorToolHandler:
                 context.user_id,
             )
             if user_credential is not None:
-                # None = connector has not declared action-level scopes.
-                # Fall back to original behavior: credential existence is
-                # sufficient and Omni does not attempt incremental consent.
-                if action.required_scopes is None:
+                if user_credential["auth_type"] != "oauth":
                     return None
 
-                required_scopes = set(action.required_scopes)
+                # connector-manager works out the scopes, and enforces them and the
+                # access. Checking here only makes the prompt appear earlier.
+                required_scopes = set(action.required_scopes or [])
                 config = user_credential["config"] or {}
                 if isinstance(config, str):
                     try:
@@ -507,20 +506,18 @@ class ConnectorToolHandler:
                 if not isinstance(config, Mapping):
                     config = {}
                 granted_scopes = set(config.get("granted_scopes") or [])
-                missing_scopes = sorted(required_scopes - granted_scopes)
-                if not missing_scopes:
+                read_only = action.mode == "write" and config.get("access") == "read"
+                if not read_only and required_scopes <= granted_scopes:
                     return None
 
                 provider = user_credential["provider"]
                 if not provider:
                     return None
-                query = urlencode(
-                    {
-                        "source_id": action.source_id,
-                        "flow": "user_write",
-                        "required_scopes": ",".join(missing_scopes),
-                    }
-                )
+                params = {"source_id": action.source_id, "flow": "user_write"}
+                if required_scopes:
+                    # All of them, because the new token replaces the old one.
+                    params["required_scopes"] = ",".join(sorted(required_scopes))
+                query = urlencode(params)
                 return OAuthRequiredPayload(
                     source_id=action.source_id,
                     source_type=action.source_type,

@@ -37,6 +37,7 @@ async-stream = "0.3"
 time = { workspace = true }
 dashmap = { workspace = true }
 sha2 = "0.10"
+urlencoding = "2.1"
 shared = { path = "../../shared" }
 
 [dev-dependencies]

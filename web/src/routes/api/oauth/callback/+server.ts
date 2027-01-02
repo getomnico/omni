@@ -11,6 +11,7 @@ import {
     requestOAuthCredentialValidation,
     SOURCE_BINDING_CONFIG_KEY,
     type OAuthSourceBinding,
+    savedProvider,
 } from '$lib/server/oauth/connectorOAuth'
 import { OAuthStateManager } from '$lib/server/oauth/state'
 import {
@@ -20,6 +21,8 @@ import {
     resultFromLocation,
     type StartLinkResult,
 } from '$lib/server/oauth/startLink'
+import { losesWriteAccess, type SignInConfig } from '$lib/server/oauth/signInAccess'
+import { READ_ONLY_MESSAGE, READ_ONLY_NOTICE, withReadOnlyNotice } from '$lib/utils/oauth-return'
 import { userRepository } from '$lib/server/db/users'
 import { serviceCredentialsRepository } from '$lib/server/repositories/service-credentials'
 import { decryptConfig, encryptConfig } from '$lib/server/crypto/encryption'
@@ -116,7 +119,8 @@ export const GET: RequestHandler = async (event) => {
     const result = await completeLinkedCallback(event, stateToken)
     await recordStartLinkResult(linkId, result)
     const params = new URLSearchParams({ ok: String(result.ok) })
-    if (result.message) params.set('message', result.message)
+    if (result.ok && result.message === READ_ONLY_MESSAGE) params.set('notice', READ_ONLY_NOTICE)
+    else if (result.message) params.set('message', result.message)
     throw redirect(302, `/oauth/done?${params}`)
 }
 
@@ -196,7 +200,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     }
 
     const { tokens, state, principalEmail, config, clientCreds, userinfo } = exchange
-    const credentialProvider = config.credential_provider ?? config.provider
+    const credentialProvider = savedProvider(config)
 
     if (state.user_id !== user.id) {
         throw error(403, 'OAuth state does not match the signed-in user')
@@ -241,8 +245,18 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     const requiredScopes = state.metadata.requiredScopes
     // OAuth token responses may omit `scope` when the granted scopes match the
     // request. Treat omission as the requested scopes for validation/storage.
-    const effectiveGrantedScopes = grantedScopes.length > 0 ? grantedScopes : requiredScopes
-    const storedGrantedScopes = flow.type === 'user_read' ? requiredScopes : effectiveGrantedScopes
+    const effectiveGrantedScopes =
+        grantedScopes.length > 0
+            ? grantedScopes
+            : (state.metadata.requestedScopes ?? requiredScopes)
+    const storedGrantedScopes =
+        flow.type === 'user_read'
+            ? requiredScopes.filter((scope) => effectiveGrantedScopes.includes(scope))
+            : effectiveGrantedScopes
+    const signInConfig: SignInConfig = {
+        access: flow.type === 'user_write' ? 'write' : 'read',
+        granted_scopes: storedGrantedScopes,
+    }
     if (state.metadata.strictScopeCheck && flow.type === 'user_write') {
         const missing = requiredScopes.filter((s) => !effectiveGrantedScopes.includes(s))
         if (missing.length > 0) {
@@ -546,7 +560,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                     authType: 'oauth',
                     principalEmail,
                     credentials: encryptConfig(credentials),
-                    config: { granted_scopes: storedGrantedScopes },
+                    config: signInConfig,
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
                 return 'stored' as const
@@ -564,7 +578,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                 authType: 'oauth',
                 principalEmail,
                 credentials,
-                config: { granted_scopes: storedGrantedScopes },
+                config: signInConfig,
                 expiresAt: credentialExpiryFor(existingCredentials),
             })
         }
@@ -575,10 +589,10 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             ownerUserId: user.id,
             before: existing,
             principalEmail: principalEmail ?? null,
-            config: { granted_scopes: storedGrantedScopes },
+            config: signInConfig,
             secretReplaced: true,
         })
-        if (flow.type === 'user_write' && flow.approvalId) {
+        if (flow.approvalId) {
             if (!flow.approvalChatId || !flow.sourceType) {
                 throw error(400, 'OAuth approval state is incomplete')
             }
@@ -588,18 +602,22 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                 flow.approvalChatId,
                 flow.sourceId,
                 flow.sourceType,
-                config.provider,
+                credentialProvider,
             )
             if (!approval) throw error(400, 'OAuth approval is no longer pending')
         }
+        const lostWriteAccess =
+            flow.type === 'user_read' &&
+            losesWriteAccess(existing?.config, config.scopes[source.sourceType])
         const credentialReady = await notifyOAuthCredentialReady(flow.sourceId, user.id)
-        if (flow.returnTo && !(flow.type === 'user_write' && flow.approvalId)) {
-            throw redirect(302, flow.returnTo)
+        if (flow.returnTo && !flow.approvalId) {
+            throw redirect(302, lostWriteAccess ? withReadOnlyNotice(flow.returnTo) : flow.returnTo)
         }
         const params = new URLSearchParams({ ok: 'true', sourceId: flow.sourceId })
-        if (flow.type === 'user_write' && flow.approvalId) {
+        if (flow.approvalId) {
             params.set('approvalId', flow.approvalId)
         }
+        if (lostWriteAccess) params.set('notice', READ_ONLY_NOTICE)
         throw redirect(302, `/oauth/done?${params}`)
     }
 
@@ -607,6 +625,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
     // user's personal source. Org-level sources are managed separately under
     // /admin/settings/integrations.
     const connectedSourceIds: string[] = []
+    let lostWriteAccess = false
     const incrementalSyncSourceIds = new Set<string>()
     for (const sourceType of flow.sourceTypes) {
         const sourcesOfType = await getSourcesByType(sourceType)
@@ -616,6 +635,10 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             const existingCredential = await serviceCredentialsRepository.getByUserAndSource(
                 existing.id,
                 user.id,
+            )
+            lostWriteAccess ||= losesWriteAccess(
+                existingCredential?.config,
+                config.scopes[sourceType],
             )
             const existingCredentials = existingCredential
                 ? decryptConfig(existingCredential.credentials)
@@ -661,7 +684,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                         authType: 'oauth',
                         principalEmail,
                         credentials: encryptConfig(replacementCredentials),
-                        config: { granted_scopes: effectiveGrantedScopes },
+                        config: signInConfig,
                         expiresAt: credentialExpiryFor({}),
                     })
                     await tx
@@ -680,7 +703,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                     ownerUserId: user.id,
                     before: null,
                     principalEmail: principalEmail ?? null,
-                    config: { granted_scopes: effectiveGrantedScopes },
+                    config: signInConfig,
                     secretReplaced: true,
                 })
                 connectedSourceIds.push(replacementId)
@@ -733,7 +756,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                         ...existingCredentials,
                         ...credentialsWithRefreshFallback(existingCredentials),
                     }),
-                    config: { granted_scopes: effectiveGrantedScopes },
+                    config: signInConfig,
                     expiresAt: credentialExpiryFor(existingCredentials),
                 })
             })
@@ -744,7 +767,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                 ownerUserId: user.id,
                 before: existingCredential,
                 principalEmail: principalEmail ?? null,
-                config: { granted_scopes: effectiveGrantedScopes },
+                config: signInConfig,
                 secretReplaced: true,
             })
             connectedSourceIds.push(existing.id)
@@ -804,7 +827,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
                 authType: 'oauth',
                 principalEmail,
                 credentials: encryptConfig(newCredentials),
-                config: { granted_scopes: effectiveGrantedScopes },
+                config: signInConfig,
                 expiresAt: credentialExpiryFor({}),
             })
         })
@@ -822,7 +845,7 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
             ownerUserId: user.id,
             before: null,
             principalEmail: principalEmail ?? null,
-            config: { granted_scopes: effectiveGrantedScopes },
+            config: signInConfig,
             secretReplaced: true,
         })
 
@@ -867,5 +890,6 @@ async function completeCallback(event: RequestEvent, user: CallbackUser): Promis
         }
     }
 
-    throw redirect(302, flow.returnTo ?? '/settings/integrations?success=connected')
+    const returnTo = flow.returnTo ?? '/settings/integrations?success=connected'
+    throw redirect(302, lostWriteAccess ? withReadOnlyNotice(returnTo) : returnTo)
 }

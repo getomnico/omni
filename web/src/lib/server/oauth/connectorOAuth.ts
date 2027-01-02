@@ -1,3 +1,4 @@
+import { savedScopes } from '$lib/server/oauth/signInAccess'
 import { serviceFetch } from '$lib/server/service-secret'
 import { createHash, randomBytes } from 'crypto'
 import { sql } from 'drizzle-orm'
@@ -9,6 +10,7 @@ import {
     upsertConnectorConfig,
 } from '../db/connector-configs'
 import { getSourceById } from '../db/sources'
+import { serviceCredentialsRepository } from '../repositories/service-credentials'
 import type { Source } from '../db/schema'
 import { createLogger } from '../logger'
 import {
@@ -211,6 +213,11 @@ export interface OAuthManifestConfig {
     supports_org_oauth?: boolean
 }
 
+/** The provider that Omni saves with a sign-in. Custom MCP servers share one. */
+export function savedProvider(config: OAuthManifestConfig): string {
+    return config.credential_provider ?? config.provider
+}
+
 /// What flow we're driving — encoded into the OAuth state so the single
 /// callback route can dispatch correctly.
 export type OAuthFlow =
@@ -220,7 +227,14 @@ export type OAuthFlow =
     /// Admin attaches org-wide read/sync creds to a specific org source.
     | { type: 'org_source'; sourceId: string; returnTo?: string }
     /// User attaches per-user read creds to a specific org source.
-    | { type: 'user_read'; sourceId: string; returnTo?: string }
+    | {
+          type: 'user_read'
+          sourceId: string
+          sourceType?: string
+          returnTo?: string
+          approvalId?: string
+          approvalChatId?: string
+      }
     /// User attaches per-user read/write action creds to a specific org source.
     | {
           type: 'user_write'
@@ -237,6 +251,8 @@ export interface ManifestOAuthState {
         flow: OAuthFlow
         provider: string
         requiredScopes: string[]
+        // Set when the request also asked for scopes the user may refuse.
+        requestedScopes?: string[]
         // Granted-scope validation mode: writes require *exact* coverage of
         // requiredScopes; reads/identity don't.
         strictScopeCheck: boolean
@@ -1010,7 +1026,9 @@ export function scopesForExistingSourceUserFlow(
 
     const writeScopes = config.scopes[sourceType]?.write ?? []
     const requestedWriteScopes = requiredScopes?.length ? [...new Set(requiredScopes)] : writeScopes
-    const invalidScopes = requestedWriteScopes.filter((scope) => !writeScopes.includes(scope))
+    const invalidScopes = requestedWriteScopes.filter(
+        (scope) => !writeScopes.includes(scope) && !readScopes.includes(scope),
+    )
     if (invalidScopes.length > 0) {
         throw new Error(
             `Unsupported write scopes for source_type=${sourceType}: ${invalidScopes.join(', ')}`,
@@ -1121,6 +1139,19 @@ export async function generateAuthUrlForOrgSource(args: {
     }
 }
 
+/// Write scopes the user already allowed. A new token replaces the old one, so they
+/// are requested again. Otherwise two tools with different scopes would take turns asking.
+async function allowedWriteScopes(
+    config: OAuthManifestConfig,
+    sourceId: string,
+    sourceType: string,
+    userId: string,
+): Promise<string[]> {
+    const credential = await serviceCredentialsRepository.getByUserAndSource(sourceId, userId)
+    const granted = savedScopes(credential?.config)
+    return (config.scopes[sourceType]?.write ?? []).filter((scope) => granted.includes(scope))
+}
+
 async function generateAuthUrlForExistingSourceUserFlow(args: {
     sourceId: string
     sourceType: string
@@ -1157,17 +1188,20 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
     // read/write action scopes for write flows — providers (Google) rewrite
     // identity scope aliases (`email` → `userinfo.email`) so equality on
     // identity scopes is fragile.
-    const sentScopes = [...new Set([...manifestConfig.identity_scopes, ...actionScopes])]
+    const keptScopes =
+        args.mode === 'write'
+            ? await allowedWriteScopes(manifestConfig, args.sourceId, args.sourceType, args.userId)
+            : []
+    const requestedScopes = [...new Set([...actionScopes, ...keptScopes])]
+    const sentScopes = [...new Set([...manifestConfig.identity_scopes, ...requestedScopes])]
 
     const flow: OAuthFlow = {
         type: args.mode === 'write' ? 'user_write' : 'user_read',
         sourceId: args.sourceId,
-        ...(args.mode === 'write' ? { sourceType: args.sourceType } : {}),
+        sourceType: args.sourceType,
         returnTo: args.returnTo,
-        ...(args.mode === 'write' && args.approvalId ? { approvalId: args.approvalId } : {}),
-        ...(args.mode === 'write' && args.approvalChatId
-            ? { approvalChatId: args.approvalChatId }
-            : {}),
+        ...(args.approvalId ? { approvalId: args.approvalId } : {}),
+        ...(args.approvalChatId ? { approvalChatId: args.approvalChatId } : {}),
     }
 
     const pkce = pkceForConfig(manifestConfig)
@@ -1179,6 +1213,7 @@ async function generateAuthUrlForExistingSourceUserFlow(args: {
             flow,
             provider: manifestConfig.provider,
             requiredScopes: actionScopes,
+            requestedScopes,
             strictScopeCheck: args.mode === 'write',
             codeVerifier: pkce?.verifier,
         },
@@ -1199,6 +1234,8 @@ export async function generateAuthUrlForUserRead(args: {
     source?: Pick<Source, 'sourceType' | 'integrationType' | 'config'>
     userId: string
     returnTo?: string
+    approvalId?: string
+    approvalChatId?: string
 }): Promise<OAuthAuthorization> {
     return generateAuthUrlForExistingSourceUserFlow({ ...args, mode: 'read' })
 }
