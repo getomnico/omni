@@ -265,8 +265,14 @@ class SettingsToolHandler:
         }
         if not source.syncs_data and source.is_active:
             return {**described, "status": "on for tools only, doesn't sync data"}
+        if source.is_active:
+            status = "on"
+        elif source.last_run_status is None:
+            status = "not started"
+        else:
+            status = "paused"
         described |= {
-            "status": "on" if source.is_active else "paused",
+            "status": status,
             "sync_every_minutes": (
                 source.sync_interval_seconds // 60
                 if source.sync_interval_seconds

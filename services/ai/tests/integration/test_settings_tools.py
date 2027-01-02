@@ -30,20 +30,23 @@ async def user_id(db_pool) -> str:
     return (await create_test_user(db_pool))[0]
 
 
-async def add_source(db_pool, owner: str, *, scope: str = "org", **config) -> str:
+async def add_source(
+    db_pool, owner: str, *, scope: str = "org", is_active: bool = True, **config
+) -> str:
     source_id = str(ULID())
     await db_pool.execute(
         """
         INSERT INTO sources
             (id, name, source_type, created_by, scope, config, sync_interval_seconds,
              is_active)
-        VALUES ($1, $2, 'notion', $3, $4, $5::jsonb, 3600, true)
+        VALUES ($1, $2, 'notion', $3, $4, $5::jsonb, 3600, $6)
         """,
         source_id,
         f"Notion {source_id}",
         owner,
         scope,
         json.dumps(config),
+        is_active,
     )
     return source_id
 
@@ -220,14 +223,20 @@ async def test_organization_settings_are_for_admins(user_id, area):
 async def test_source_list_shows_its_state_without_its_config(db_pool, user_id):
     source = await add_source(db_pool, user_id, read_only=False, api_token="s3cr3t")
     tools_only = await add_source(db_pool, user_id, sync_enabled=False)
+    never_started = await add_source(db_pool, user_id, is_active=False)
+    paused = await add_source(db_pool, user_id, is_active=False)
     await add_run(db_pool, source, "running", NOON)
+    await add_run(db_pool, paused, "completed", NOON)
     result = await call("get_settings", {"area": "sources"}, user_id, is_admin=True)
     sources = {entry["id"]: entry for entry in answer(result)["sources"]}
     assert "s3cr3t" not in result.content[0]["text"]
     assert sources[source]["allows_write_tools"] is True
+    assert sources[source]["status"] == "on"
     assert sources[source]["last_run_status"] == "running"
     assert sources[source]["last_success"] is None
     assert "doesn't sync" in sources[tools_only]["status"]
+    assert sources[never_started]["status"] == "not started"
+    assert sources[paused]["status"] == "paused"
     assert sources[tools_only]["allows_write_tools"] is False
 
 
