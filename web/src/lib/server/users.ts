@@ -184,17 +184,16 @@ export interface SetUserActiveInput {
  * Activates or deactivates a user and emits `user.activeChanged`. Deactivating also ends the
  * user's sessions; their API keys stop working because key validation checks the user.
  * Setting the state a user already has changes nothing and emits no event.
- * Throws `UserNotFoundError`.
+ * Throws `UserNotFoundError`, or `AdminRequiredError` when it would turn off the last admin.
  */
 export async function setUserActive(input: SetUserActiveInput): Promise<UserRecord> {
     const existing = await userRepository.findById(input.userId)
     if (!existing) throw new UserNotFoundError(input.userId)
     if (existing.isActive === input.isActive) return existing
 
-    const updated = await userRepository.update(input.userId, {
-        isActive: input.isActive,
-        updatedAt: new Date(),
-    })
+    const updated = input.isActive
+        ? await userRepository.update(input.userId, { isActive: true, updatedAt: new Date() })
+        : await userRepository.updateUnlessLastAdmin(input.userId, { isActive: false })
 
     if (!input.isActive) {
         await invalidateUserSessions(input.userId)

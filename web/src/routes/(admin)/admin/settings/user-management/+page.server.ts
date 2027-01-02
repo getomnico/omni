@@ -1,10 +1,10 @@
 import { fail } from '@sveltejs/kit'
-import { eq, or, like, count } from 'drizzle-orm'
+import { or, like } from 'drizzle-orm'
 import { db } from '$lib/server/db'
 import * as table from '$lib/server/db/schema'
 import { requireAdmin } from '$lib/server/authHelpers'
 import { hashPassword, generateSecurePassword } from '$lib/server/password-utils'
-import { userRepository } from '$lib/server/db/users'
+import { AdminRequiredError, userRepository } from '$lib/server/db/users'
 import { emitEvent, requestContext, requestInfo, userActor } from '$lib/server/extensions/events'
 import { createUser, setUserActive, updateUserProfile, type UserRole } from '$lib/server/users'
 import { twoFactorRepository } from '$lib/server/db/two-factor'
@@ -14,7 +14,8 @@ import { getEmailProvider } from '$lib/server/email/factory'
 import { app } from '$lib/server/config'
 import { sendInvite } from '$lib/server/invites'
 import type { PageServerLoad, Actions } from './$types'
-import { emitAdminEvent } from '$lib/server/extensions/admin-events'
+import { deleteUser } from '$lib/server/delete-user'
+import { emitAdminEvent, emitSourceEvent } from '$lib/server/extensions/admin-events'
 
 export const load: PageServerLoad = async ({ locals, url }) => {
     requireAdmin(locals)
@@ -249,37 +250,27 @@ export const actions: Actions = {
                 }
             }
 
-            if (role !== targetUser.role && userId === currentUser.id && role !== 'admin') {
-                const [adminCountResult] = await db
-                    .select({ count: count() })
-                    .from(table.user)
-                    .where(eq(table.user.role, 'admin'))
-
-                if (adminCountResult.count === 1) {
-                    return fail(400, {
-                        error: 'Cannot demote the last admin',
-                        field: 'role',
-                    })
-                }
-            }
-
-            const updatedEmail = email.toLowerCase()
-            await updateUserProfile({
-                userId,
-                email: updatedEmail,
-                actor: userActor(currentUser),
-                request: requestInfo(event),
-            })
-            await userRepository.update(userId, { role, updatedAt: new Date() })
             if (role !== targetUser.role) {
+                if (role === 'admin') {
+                    await userRepository.update(userId, { role, updatedAt: new Date() })
+                } else {
+                    await userRepository.updateUnlessLastAdmin(userId, { role })
+                }
+                // Sent before the rest is saved, so that a later error can't lose it.
                 await emitEvent('user.roleChanged', {
                     ...requestContext(event, userActor(currentUser)),
                     userId,
-                    email: updatedEmail,
+                    email: targetUser.email,
                     previousRole: targetUser.role,
                     role,
                 })
             }
+            await updateUserProfile({
+                userId,
+                email: email.toLowerCase(),
+                actor: userActor(currentUser),
+                request: requestInfo(event),
+            })
 
             return {
                 success: true,
@@ -287,6 +278,9 @@ export const actions: Actions = {
                 message: 'User updated successfully',
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'role' })
+            }
             console.error('Error updating user:', error)
             return fail(500, { error: 'Failed to update user', field: 'general' })
         }
@@ -316,21 +310,20 @@ export const actions: Actions = {
                 return fail(404, { error: 'User not found', field: 'general' })
             }
 
-            if (targetUser.role === 'admin') {
-                const [adminCountResult] = await db
-                    .select({ count: count() })
-                    .from(table.user)
-                    .where(eq(table.user.role, 'admin'))
-
-                if (adminCountResult.count === 1) {
-                    return fail(400, {
-                        error: 'Cannot delete the last admin',
-                        field: 'general',
-                    })
-                }
+            const result = await deleteUser(userId, currentUser.id)
+            if (!result.deleted && result.reason === 'not_found') {
+                return fail(404, { error: 'User not found', field: 'general' })
             }
-
-            await db.delete(table.user).where(eq(table.user.id, userId))
+            if (!result.deleted) {
+                const names = result.sharedSources.map((source) => source.name).join(', ')
+                return fail(409, {
+                    error: `This user set up sources that others may use: ${names}. Deactivate the user instead.`,
+                    field: 'general',
+                })
+            }
+            for (const source of result.removedSources) {
+                await emitSourceEvent(event, 'source.deleted', source)
+            }
             await emitAdminEvent(event, 'user.deleted', {
                 userId,
                 email: targetUser.email,
@@ -343,6 +336,9 @@ export const actions: Actions = {
                 message: 'User deleted successfully',
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'general' })
+            }
             console.error('Error deleting user:', error)
             return fail(500, { error: 'Failed to delete user', field: 'general' })
         }
@@ -386,6 +382,9 @@ export const actions: Actions = {
                 message: `User ${targetUser.isActive ? 'deactivated' : 'activated'} successfully`,
             }
         } catch (error) {
+            if (error instanceof AdminRequiredError) {
+                return fail(409, { error: error.message, field: 'general' })
+            }
             console.error('Error toggling user status:', error)
             return fail(500, {
                 error: 'Failed to update user status',

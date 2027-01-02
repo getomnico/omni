@@ -9,11 +9,13 @@ vi.mock('$lib/server/db', () => ({ db: {} }))
 vi.mock('$lib/server/auth', () => ({ invalidateUserSessions: vi.fn() }))
 vi.mock('$lib/server/desktop', () => ({ revokeAllDesktopDevices: vi.fn() }))
 vi.mock('$lib/server/db/users', () => ({
+    AdminRequiredError: class extends Error {},
     userRepository: {
         emailExists: vi.fn(async () => false),
         create: vi.fn(),
         findById: vi.fn(),
         update: vi.fn(),
+        updateUnlessLastAdmin: vi.fn(),
     },
 }))
 vi.mock('$lib/server/password-utils', () => ({
@@ -21,6 +23,7 @@ vi.mock('$lib/server/password-utils', () => ({
     generateSecurePassword: () => 'generated-password',
 }))
 vi.mock('$lib/server/config', () => ({ app: { publicUrl: 'https://omni.example.com' } }))
+vi.mock('$lib/server/delete-user', () => ({ deleteUser: vi.fn() }))
 vi.mock('$lib/server/email/factory', () => ({ getEmailProvider: vi.fn(async () => null) }))
 vi.mock('$lib/server/invites', () => ({ sendInvite: vi.fn(async () => 'no_email') }))
 vi.mock('$lib/server/extensions/events', async (importOriginal) => ({
@@ -101,6 +104,21 @@ describe('user management events', () => {
             previousRole: 'user',
             role: 'admin',
         })
+    })
+
+    it('emits user.roleChanged also when the new email cannot be saved', async () => {
+        vi.mocked(userRepository.findById).mockResolvedValue({ ...target, role: 'admin' } as never)
+        vi.mocked(userRepository.update).mockRejectedValueOnce(new Error('database down'))
+
+        const result = await actions.updateUser(
+            makeEvent({ userId: 'user-2', email: 'new@example.com', role: 'user' }),
+        )
+
+        expect(result).toMatchObject({ status: 500 })
+        expect(emitEvent).toHaveBeenCalledWith(
+            'user.roleChanged',
+            expect.objectContaining({ previousRole: 'admin', role: 'user' }),
+        )
     })
 
     it('emits user.activeChanged when a user is deactivated', async () => {
